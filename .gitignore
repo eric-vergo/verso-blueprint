@@ -12,3 +12,4 @@ tests/browser/.venv/
 tests/browser/uv.lock
 node_modules/
 dist/
+.DS_Store

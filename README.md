@@ -1,5 +1,61 @@
 # Verso Blueprint
 
+## About this fork
+
+This repository is a fork of
+[leanprover/verso-blueprint](https://github.com/leanprover/verso-blueprint).
+Unlike the forks of Verso and SubVerso, this README and the documents under
+`doc/` are kept up to date by the fork and describe the fork.
+
+**Branch to use:** `v4.36.0`, the default branch. It builds with Lean
+`v4.36.0` and depends on the forks of
+[Verso](https://github.com/eric-vergo/verso) (`release/v4.36.0`) and
+[SubVerso](https://github.com/eric-vergo/subverso) (`release/verso-v4.36.0`),
+and on [LeAnTeX](https://github.com/eric-vergo/LeAnTeX) and
+[PILean](https://github.com/eric-vergo/PILean). The fork branched from
+upstream's `v4.36.0` line in October 2026 and does not yet contain upstream's
+later commits on that line. Older projects pin commits from the fork's earlier
+Lean 4.35 line; those commits are all contained in `v4.36.0`.
+
+**Changes compared with upstream** (each is described in
+[doc/MANUAL.md](./doc/MANUAL.md)):
+
+- Pages: a side-by-side layout that sets each node beside its Lean declarations,
+  a navigation sidebar with an outline tree, a single reading column, a dark
+  theme, and a site-wide switch that turns animations off.
+- Math is typeset while the site is built, with
+  [LeAnTeX](https://github.com/eric-vergo/LeAnTeX), as inline SVG or MathML.
+  Declaration docstrings are also rendered at build time.
+- The dependency graph is laid out and drawn while the site is built, with
+  [PILean](https://github.com/eric-vergo/PILean). It has node views, a node's
+  neighbourhood, short Lean names as labels and a node's axioms by class.
+- Status marks: a node is shown as proved only after an independent kernel
+  checker has replayed the compiled modules and accepted them. Each mark says
+  what it was checked for.
+- New pages: a work queue of nodes that are ready to formalize, a Project Stats
+  page, and pages that compare a project's
+  Comparator challenge with its solution.
+- A Blueprint site can be generated from compiled-code data alone.
+- Build tooling: resident build sessions (`vbp build --resident`) and
+  reproducible output options.
+
+The changes are written to be offered upstream: they are separate commits in
+upstream's style, with tests in the repository's Lean, harness and browser
+suites.
+
+**Projects that use this fork:**
+[IDEiL](https://github.com/eric-vergo/IDEIL),
+[PILean](https://github.com/eric-vergo/PILean),
+[TDCSG](https://github.com/eric-vergo/TDCSG) and
+[Rokicki-s-Constant](https://github.com/eric-vergo/Rokicki-s-Constant).
+
+The sites linked below under `leanprover.github.io` are published by the
+upstream project and show upstream's output. This fork does not publish them;
+where the fork's own output can be built locally, the command is given next to
+the link.
+
+## Overview
+
 Verso Blueprint is a Lean package for writing Blueprint documents in
 [Verso](https://github.com/leanprover/verso).
 
@@ -67,8 +123,9 @@ Today a Blueprint project usually owns three things:
 runtime, and support library code. The starter layout in
 [project_template/](./project_template/) shows the recommended shape.
 For the broader rendered artifact index, including published reference
-blueprints and local test fixtures, see the
-[published rendered artifact index](https://leanprover.github.io/verso-blueprint/).
+blueprints and local test fixtures, see upstream's
+[published rendered artifact index](https://leanprover.github.io/verso-blueprint/),
+which shows upstream's output rather than this fork's.
 
 By default, `lake exe vbp build` writes the HTML site under
 `_out/site/html-multi/`. Passing `--pdf` also emits TeX and runs `lualatex` to
@@ -422,8 +479,10 @@ Useful maintainer commands:
 - `npm run docs`
 - `npm run check:docs`
 
-The rendered API reference is deployed on GitHub Pages at
+Upstream deploys its rendered API reference on GitHub Pages at
 [leanprover.github.io/verso-blueprint/js-api/](https://leanprover.github.io/verso-blueprint/js-api/).
+For this fork's API, run `npm run docs`, which writes the reference under
+`_out/jsdoc-api/`.
 CI also uploads the same generated HTML as the `js-api-docs` artifact on each
 `ci.yml` run for PR-local inspection.
 
@@ -486,8 +545,10 @@ dependency pins.
 
 ## Rendered Test Blueprints
 
-The deployed test-fixture sites live under the GitHub Pages `test-blueprints`
-tree:
+Upstream deploys its test-fixture sites under its GitHub Pages
+`test-blueprints` tree. This fork's fixtures differ; build them locally with
+`./scripts/generate-test-blueprints.sh` (see [scripts/README.md](./scripts/README.md)).
+Upstream's sites:
 
 - [categorized test blueprint index](https://leanprover.github.io/verso-blueprint/test-blueprints/)
 - [preview runtime showcase](https://leanprover.github.io/verso-blueprint/test-blueprints/preview_runtime_showcase/html-multi/)
@@ -514,7 +575,8 @@ Read these in order:
    project and file layout
 2. [doc/GETTING_STARTED.md](./doc/GETTING_STARTED.md): first Blueprint walkthrough
 3. [doc/MANUAL.md](./doc/MANUAL.md): authoring and rendering reference
-4. [JavaScript API reference](https://leanprover.github.io/verso-blueprint/js-api/):
+4. JavaScript API reference (`npm run docs`; upstream's is
+   [published](https://leanprover.github.io/verso-blueprint/js-api/)):
    browser-facing data, preview, graph, and shared type APIs
 5. [doc/API.md](./doc/API.md): documented Lean, generated-data, and browser APIs.
    Start with [Choosing an API](./doc/API.md#choosing-an-api), then jump to
