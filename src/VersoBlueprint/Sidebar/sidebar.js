@@ -48,6 +48,77 @@
     return el;
   }
 
+  const svgNamespace = "http://www.w3.org/2000/svg";
+  const mathNamespace = "http://www.w3.org/1998/Math/MathML";
+
+  // Elements a title never gets: they run, load or embed something, or take input.
+  const excludedTags = new Set([
+    "script", "style", "iframe", "frame", "frameset", "object", "embed", "base", "link",
+    "meta", "template", "form", "foreignobject", "animate", "animatemotion",
+    "animatetransform", "set",
+  ]);
+
+  // Whether a title's element may carry an attribute: never an event handler or a document of
+  // its own, and never a link to a script.
+  function allowedAttribute(name, value) {
+    if (!/^[A-Za-z_][-A-Za-z0-9_.:]*$/.test(name)) return false;
+    const lower = name.toLowerCase();
+    if (lower.startsWith("on") || lower === "srcdoc") return false;
+    if (/(^|:)(href|src|action|formaction)$/.test(lower)) {
+      const url = String(value).replace(/[\u0000- ]/g, "").toLowerCase();
+      if (url.startsWith("javascript:") || url.startsWith("vbscript:")) return false;
+    }
+    return true;
+  }
+
+  // Remove what `allowedAttribute` and `excludedTags` exclude from parsed markup.
+  function scrub(root) {
+    root.querySelectorAll("*").forEach(function (el) {
+      if (excludedTags.has(el.localName.toLowerCase())) {
+        el.remove();
+        return;
+      }
+      Array.from(el.attributes).forEach(function (attr) {
+        if (!allowedAttribute(attr.name, attr.value)) el.removeAttribute(attr.name);
+      });
+    });
+  }
+
+  // Append a title as the outline gives it (`Informal.Sidebar.titleNodes`) to `parent`: a
+  // string is text, inserted as text; an element is created from its tag, attributes and
+  // children; `raw` is markup the generator wrote (a typeset formula), parsed in an inert
+  // template and scrubbed. `namespace` is the parent's, for the elements of a formula.
+  function appendTitle(parent, nodes, namespace) {
+    const list = typeof nodes === "string" ? [nodes] : Array.isArray(nodes) ? nodes : [];
+    list.forEach(function (node) {
+      if (typeof node === "string") {
+        parent.appendChild(document.createTextNode(node));
+      } else if (node && typeof node.raw === "string") {
+        const template = document.createElement("template");
+        template.innerHTML = node.raw;
+        scrub(template.content);
+        parent.appendChild(template.content);
+      } else if (node && typeof node.tag === "string" &&
+          /^[A-Za-z][-A-Za-z0-9]*$/.test(node.tag) &&
+          !excludedTags.has(node.tag.toLowerCase())) {
+        const ns = node.tag === "svg" ? svgNamespace :
+          node.tag === "math" ? mathNamespace : namespace;
+        const el = ns ? document.createElementNS(ns, node.tag) : document.createElement(node.tag);
+        (Array.isArray(node.attrs) ? node.attrs : []).forEach(function (pair) {
+          if (!Array.isArray(pair) || typeof pair[0] !== "string" ||
+              typeof pair[1] !== "string" || !allowedAttribute(pair[0], pair[1])) return;
+          try {
+            el.setAttribute(pair[0], pair[1]);
+          } catch (_err) {
+            // a name the DOM refuses is left out
+          }
+        });
+        appendTitle(el, node.children, ns);
+        parent.appendChild(el);
+      }
+    });
+  }
+
   function ruleRow() {
     const row = element("tr", "bp_sidebar_rule");
     const cell = element("td");
@@ -308,10 +379,8 @@
         link.appendChild(element("span", "bp_tree_number", entry.number));
       }
       const title = element("span", "bp_tree_title");
-      // The title as Verso's table of contents writes it, from this site's own data.
-      const template = document.createElement("template");
-      template.innerHTML = typeof entry.title === "string" ? entry.title : "";
-      title.appendChild(template.content);
+      // The title as Verso's table of contents has it, node by node, from this site's own data.
+      appendTitle(title, entry.title, null);
       link.appendChild(title);
       if (entry === current) {
         row.classList.add("bp_tree_current");

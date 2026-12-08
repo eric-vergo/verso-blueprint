@@ -138,10 +138,24 @@ partial def withoutPageLocalAttributes : Verso.Output.Html → Verso.Output.Html
   | .seq items => .seq (items.map withoutPageLocalAttributes)
   | html => html
 
-/-- An entry's title as the outline gives it: as the table of contents shows it, with links
-relative to the site's root and without attributes that refer to one page's state. -/
-def titleText (entry : Html.Toc) : String :=
-  Lean.Html.render <| withoutPageLocalAttributes <|
+/-- `html` as the outline carries a title: a list of nodes, each a text (a JSON string, which the
+sidebar script inserts as text, never as markup), an element (an object with its `tag`, its
+`attrs` as name-value pairs and its `children`, which the script creates node by node), or markup
+that the generator wrote as such (an object with `raw`: a formula typeset while the site was
+built). -/
+partial def titleNodes : Verso.Output.Html → Array Json
+  | .text s => if s.isEmpty then #[] else #[Json.str s]
+  | .raw s => if s.isEmpty then #[] else #[Json.mkObj [("raw", s)]]
+  | .element tag attrs children => #[Json.mkObj [
+      ("tag", tag),
+      ("attrs", Json.arr (attrs.map fun (name, value) => Json.arr #[name, value])),
+      ("children", Json.arr (titleNodes children))]]
+  | .seq items => items.flatMap titleNodes
+
+/-- An entry's title as the outline gives it (`titleNodes`): as the table of contents shows it,
+with links relative to the site's root and without attributes that refer to one page's state. -/
+def titleJson (entry : Html.Toc) : Json :=
+  Json.arr <| titleNodes <| withoutPageLocalAttributes <|
     Verso.Genre.Manual.Html.Hoist.postprocess <| relativizeLinks (entry.shortTitle.getD entry.title)
 
 mutual
@@ -150,7 +164,7 @@ entry above it: an entry whose own path is longer has a page of its own. -/
 def entryJson (pagePath : Verso.Multi.Path) : Html.Toc → Json
   | entry@(.entry info children) =>
     let fields : List (String × Json) := [
-      ("title", titleText entry),
+      ("title", titleJson entry),
       ("href", Verso.Multi.Path.relativeLink info.path info.id),
       ("children", Json.arr (entriesJson info.path children).toArray)]
     let fields := match info.sectionNum with

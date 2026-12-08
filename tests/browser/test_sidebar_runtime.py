@@ -739,6 +739,56 @@ class TestSidebarTree:
             assert source.evaluate("e => getComputedStyle(e).clipPath") != "none"
         assert_no_runtime_errors(errors)
 
+    def test_titles_are_built_from_their_nodes(self, sidebar_server: str, page: Page):
+        # Text is inserted as text, whatever characters it holds; elements are created from their
+        # tags and attributes, without event handlers or script links; generated markup loses
+        # the same.
+        text = "Bounds <img src=x onerror=\"window.bpTitleRan=1\"> & \"q\" 'r'"
+        outline = {
+            "entries": [
+                {"title": [text], "number": "1.", "href": "Code-Panels/#a", "page": "Code-Panels/", "children": []},
+                {
+                    "title": [
+                        "Code ",
+                        {
+                            "tag": "code",
+                            "attrs": [["class", "hl lean inline"], ["onclick", "window.bpTitleRan=2"]],
+                            "children": ["a < b"],
+                        },
+                        {"tag": "a", "attrs": [["href", "javascript:window.bpTitleRan=3"]], "children": [" link"]},
+                        {"tag": "script", "attrs": [], "children": ["window.bpTitleRan=4"]},
+                        {"raw": "<span class=\"bp_math\"><b onmouseover=\"window.bpTitleRan=5\">m</b></span>"},
+                    ],
+                    "number": "2.",
+                    "href": "Reading-Aids/#b",
+                    "page": "Reading-Aids/",
+                    "children": [],
+                },
+            ]
+        }
+        body = "window.versoBlueprintSidebarOutline = " + json.dumps(outline) + ";"
+        page.route(
+            "**/blueprint-sidebar-outline.js",
+            lambda route: route.fulfill(status=200, content_type="text/javascript", body=body),
+        )
+        errors = record_runtime_errors(page)
+        page.goto(sidebar_server + "/Reading-Aids/")
+        toc = page.locator("#toc")
+        titles = toc.locator(".bp_tree_title")
+        expect(titles).to_have_count(2)
+        assert titles.nth(0).evaluate("e => e.textContent") == text
+        assert titles.nth(0).evaluate("e => e.children.length") == 0
+        code = titles.nth(1).locator("code.hl.lean")
+        expect(code).to_have_text("a < b")
+        assert code.evaluate("e => e.hasAttribute('onclick')") is False
+        assert titles.nth(1).locator("a").evaluate("e => e.hasAttribute('href')") is False
+        expect(titles.nth(1).locator("script")).to_have_count(0)
+        generated = titles.nth(1).locator(".bp_math b")
+        expect(generated).to_have_text("m")
+        assert generated.evaluate("e => e.hasAttribute('onmouseover')") is False
+        assert page.evaluate("window.bpTitleRan === undefined")
+        assert_no_runtime_errors(errors)
+
     def test_stored_state_that_is_not_an_object_is_replaced(self, sidebar_server: str, page: Page):
         page.goto(sidebar_server + "/Code-Panels/")
         page.evaluate("sessionStorage.setItem('verso-blueprint-sidebar-tree', '[1, 2]')")

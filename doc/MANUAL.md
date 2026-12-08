@@ -1858,7 +1858,12 @@ file explorer's:
 The outline comes from `-verso-data/blueprint-sidebar-outline.js`, which the
 generator writes beside the pages, with each title as the table of contents
 shows it (formulas and highlighted Lean code included, without the hover data
-that belongs to one page). Pages load it asynchronously, so no other script
+that belongs to one page). A title is stored as its nodes, not as rendered
+HTML: text as text, elements with their tags and attributes, and the markup of
+a formula typeset while the site was built as markup. The sidebar builds each
+title node by node, so text is always inserted as text whatever characters it
+holds; no element of a title gets an event handler, a link to a script or an
+embedded document, and no script, style or frame element is created. Pages load it asynchronously, so no other script
 waits for it; until the tree is built, Verso's list is kept out of sight rather
 than seen turning into the tree (it shows after a few seconds should the script
 never finish, and at once when the outline cannot be loaded, with the current
