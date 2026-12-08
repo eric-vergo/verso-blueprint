@@ -1,6 +1,7 @@
 {
   "headed": [
     "scripts/check_project_template_standalone.py",
+    "scripts/pin_project_template.py",
     "src/VersoBlueprint/Axioms.lean",
     "src/VersoBlueprint/BuildRecord.lean",
     "src/VersoBlueprint/ClaimView.lean",

@@ -270,6 +270,49 @@ interaction behavior:
 uv run --project tests/browser --extra test python -m pytest tests/browser -q --browser chromium
 ```
 
+The repository's scripts never install a browser: only the CI workflow runs
+`playwright install`. The suite launches the browser that Playwright finds, in
+`PLAYWRIGHT_BROWSERS_PATH`, else in Playwright's default folder in the user's cache
+(`~/Library/Caches/ms-playwright` on macOS, `~/.cache/ms-playwright` on Linux),
+else a system browser. To keep a local run out of the user's caches, set the
+locations before installing or running:
+
+```bash
+export PLAYWRIGHT_BROWSERS_PATH=/tmp/bp-browsers UV_CACHE_DIR=/tmp/bp-uv-cache
+export UV_PROJECT_ENVIRONMENT=/tmp/bp-browser-venv
+uv run --project tests/browser --extra test playwright install chromium
+uv run --project tests/browser --extra test python -m pytest tests/browser -q --browser chromium
+```
+
+### Moving the Project Template's Pin
+
+`project_template` requires this repository at one commit, so that a copy of the
+template builds on its own. The rule, which `tests/harness/test_project_template_pin.py`
+checks (`scripts/pin_project_template.py`): the pinned commit is an ancestor of the
+commit under test, and nothing a template project compiles or serves from this
+package differs between the two (`src/`, which holds the library, the page assets
+and the `vbp` tool, `static-web/`, `lakefile.lean`, `lake-manifest.json`,
+`lean-toolchain`, `LICENSE` and `NOTICE`). A project made from the template then
+gets exactly the code the checkout's documentation describes.
+
+A commit cannot pin itself, so a change under those paths takes two pull
+requests:
+
+1. The change. Its head breaks the rule, and the pin test names the files that
+   differ; that is the only check it is expected to fail.
+2. After it is merged, the pin: on a branch from the merge commit, run
+
+   ```bash
+   python3 scripts/pin_project_template.py <merge commit>
+   python3 scripts/check_project_template_standalone.py
+   ```
+
+   The first command rewrites the commit in `project_template/lakefile.lean` and
+   in `project_template/lake-manifest.json` (with the revisions the root manifest
+   pins at that commit for the packages the template lists) and checks the rule;
+   the second builds a copy of the template alone with the new pin. Commit the
+   two template files and open the pull request.
+
 ### Cover Feature Intersections
 
 User-facing authoring behavior should be tested through its final rendered
