@@ -1,3 +1,6 @@
+# Released under Apache 2.0 license as described in the file LICENSE.
+# Authors: Eric Vergo, Claude (Anthropic)
+
 """Browser checks that a page never shows a positive mark beside source text that is not known to
 be the text that was compiled (manual, "Source text and the build").
 

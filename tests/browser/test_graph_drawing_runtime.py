@@ -1,3 +1,6 @@
+# Released under Apache 2.0 license as described in the file LICENSE.
+# Authors: Eric Vergo, Claude (Anthropic)
+
 """Browser checks for the dependency graph's drawings (`Informal.GraphLayout`) and the page's own
 pan and zoom (`createPanZoom` in `Commands/graph-runtime-core.mjs`).
 

@@ -1,3 +1,6 @@
+# Released under Apache 2.0 license as described in the file LICENSE.
+# Authors: Eric Vergo, Claude (Anthropic)
+
 """Browser checks for the dark theme: computed colours and text contrast.
 
 The dark theme follows `html[data-theme="dark"]` and, without an explicit

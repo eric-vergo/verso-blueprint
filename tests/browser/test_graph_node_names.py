@@ -1,3 +1,6 @@
+# Released under Apache 2.0 license as described in the file LICENSE.
+# Authors: Eric Vergo, Claude (Anthropic)
+
 """Browser checks for the names on the dependency graph's nodes.
 
 A node with a Lean statement shows the short name of its statement's first declaration in the

@@ -1,3 +1,6 @@
+# Released under Apache 2.0 license as described in the file LICENSE.
+# Authors: Eric Vergo, Claude (Anthropic)
+
 """Browser checks for a site generated from compiled-code data (`vbp code-site`).
 
 The site is generated from `code_site_fixture/` (four modules, one with a long dotted name, a

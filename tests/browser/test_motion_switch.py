@@ -1,3 +1,6 @@
+# Released under Apache 2.0 license as described in the file LICENSE.
+# Authors: Eric Vergo, Claude (Anthropic)
+
 """Browser checks for the animations switch and the motion hook classes (`Informal.Motion`).
 
 The showcase's "Animated Figures" chapter holds one script-free animated SVG (a dot turning about a

@@ -1,3 +1,6 @@
+# Released under Apache 2.0 license as described in the file LICENSE.
+# Authors: Eric Vergo, Claude (Anthropic)
+
 """Browser checks for the Blueprint sidebar (`--sidebar`) and the theme control in it."""
 
 import functools
