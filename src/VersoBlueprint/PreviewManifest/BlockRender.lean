@@ -71,6 +71,9 @@ structure RenderConfig where
   /-- Where the Lean chip's summary links a declaration of an entry's node; `none` names it
   without a link. -/
   declHrefOf : Entry → Name → Option String := fun _ _ => none
+  /-- The kernel replay of the site, for what the Lean chip's mark says (`Replay.standing`);
+  `none` when the site was generated without one. -/
+  replay? : Option Replay.Result := none
 
 /-- Per-node render options for a preview-data-backed Blueprint block. -/
 structure RenderOptions where
@@ -121,10 +124,10 @@ private def renderUsesExtra (cfg : RelationPanelsConfig) (entry : Entry) :
     entry.usesForFacet entry Name.anonymous
 
 private def renderCodeExtra (entry : Entry) (blockData : Informal.BlockData)
-    (proofDecls : Array Data.ExternalRef) (hrefOf : Name → Option String) :
-    Informal.HeaderExtra :=
+    (proofDecls : Array Data.ExternalRef) (hrefOf : Name → Option String)
+    (replay? : Option Replay.Result) : Informal.HeaderExtra :=
   let parts := Informal.CodeSummary.renderParts
-    blockData { source := entry.codeData } hrefOf (proofDecls := proofDecls)
+    blockData { source := entry.codeData } hrefOf replay? (proofDecls := proofDecls)
   Informal.HeaderExtra.code parts.codeEntry
 
 private def renderUsedByExtra (cfg : RelationPanelsConfig) (entry : Entry) :
@@ -139,11 +142,12 @@ private def renderHeaderExtras
     (blockData : Informal.BlockData)
     (group? : Option GroupRelation)
     (proofDecls : Array Data.ExternalRef := #[])
-    (hrefOf : Name → Option String := fun _ => none) :
+    (hrefOf : Name → Option String := fun _ => none)
+    (replay? : Option Replay.Result := none) :
     Informal.HeaderExtras :=
   Informal.HeaderExtras.forFacet blockData.isProof (renderUsesExtra cfg entry) fun _ => {
     group? := renderGroupExtra? cfg entry group?
-    code? := some (renderCodeExtra entry blockData proofDecls hrefOf)
+    code? := some (renderCodeExtra entry blockData proofDecls hrefOf replay?)
     usedBy? := some (renderUsedByExtra cfg entry)
     markup? := Informal.renderExternalMarkupHeaderExtra? entry.externalMarkup
   }
@@ -197,7 +201,7 @@ def renderWithRenderedContent
         (attrs := LeanSourceAnchor.rootAttrs ((entry.codeData.map (·.externalDecls)).getD #[]))
         (titleRowAttrs? := cfg.titleRowAttrs? entry)
         (headerExtras := renderHeaderExtras cfg.relationPanels entry blockData group?
-          (cfg.proofDeclsOf entry) (cfg.declHrefOf entry))
+          (cfg.proofDeclsOf entry) (cfg.declHrefOf entry) cfg.replay?)
         (sourceRefs := entry.sources)
         (folded := blockData.foldInformalShell)
       content := #[content.body]

@@ -1,0 +1,20 @@
+Verso Blueprint
+
+This repository is a fork of Verso Blueprint
+(https://github.com/leanprover/verso-blueprint).
+
+The source files of the upstream project state in their headers that they are
+released under the Apache License, Version 2.0, as described in the file
+LICENSE, and most of them carry the notice "Copyright (c) <year> Lean FRO LLC.
+All rights reserved." Those headers are kept as they are. The upstream
+repository has no LICENSE file of its own; the LICENSE file of this repository
+is the text of the Apache License, Version 2.0, that the headers name.
+
+The files that this fork adds are released under the same license, and their
+headers name their authors. Every file in this repository that has no license
+header of its own (test fixtures whose line positions the tests depend on, for
+example) is also released under the Apache License, Version 2.0.
+
+No third-party code is vendored in this repository. A site generated with it
+also contains assets of Verso and of the other packages it depends on, which
+carry their own licenses.

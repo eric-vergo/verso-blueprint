@@ -1,4 +1,9 @@
 /*
+ * Released under Apache 2.0 license as described in the file LICENSE.
+ * Authors: Eric Vergo, Claude (Anthropic)
+ */
+
+/*
  * Side-by-side Blueprint nodes. The generator places each proof that directly
  * follows its statement node in the node's left column; on pages built without
  * that, this script moves the proof (and the proof's Lean references panel, if

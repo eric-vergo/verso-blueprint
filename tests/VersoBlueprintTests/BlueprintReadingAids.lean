@@ -1,7 +1,6 @@
 /-
-Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
-Author: Eric Vergo
+Authors: Eric Vergo, Claude (Anthropic)
 -/
 
 import VersoBlueprint
@@ -377,6 +376,47 @@ The result.
   Lean.Html.render (Sidebar.withoutPageLocalAttributes code) ==
     "<code class=\"hl lean inline\"><span class=\"const token\">Nat.succ</span>" ++
       "<path id=\"glyph-1\"></path></code>"
+
+-- An outline title is carried as its nodes, never as rendered markup: text as a string, whatever
+-- characters it holds, an element with its tag and attributes, generated markup marked as such.
+/--
+info: [["Bounds <img src=x onerror=alert(1)> & \"q\"",{"attrs":[["class","hl"],["onclick","f()"]],"children":["a < b"],"tag":"code"},{"raw":"<svg></svg>"}]]
+-/
+#guard_msgs in
+#eval
+  let title : Verso.Output.Html := .seq #[
+    .text "Bounds <img src=x onerror=alert(1)> & \"q\"",
+    .element "code" #[("class", "hl"), ("onclick", "f()")] (.text "a < b"),
+    .text "",
+    .raw "<svg></svg>"]
+  IO.println (Json.arr #[Json.arr (Sidebar.titleNodes title)]).compress
+
+-- A heading with characters that are significant in markup: the outline holds its text as text.
+
+#docs (Manual) markupTitleDoc "Markup Title Site" :=
+:::::::
+# Bounds <img src=x onerror=alert(1)> & "q"
+
+:::definition "markup.base"
+A definition.
+:::
+:::::::
+
+/-- info: [] -/
+#guard_msgs in
+#eval
+  show IO (List String) from do
+    let root ← freshRoot "verso-blueprint-markup-title-test"
+    let code ← Informal.PreviewManifest.blueprintMain markupTitleDoc.toPart
+      (extensionImpls := by exact extension_impls%)
+      (options := ["--output", root.toString, "--without-html-single", "--sidebar"])
+    let outline ← IO.FS.readFile (root / "html-multi" / "-verso-data" / Sidebar.outlineFile)
+    let checks : List (String × Bool) := [
+      ("built", code == 0),
+      ("title as text",
+        hasSubstr outline "\"title\":[\"Bounds <img src=x onerror=alert(1)> & \\\"q\\\"\"]"),
+      ("no element", !hasSubstr outline "\"tag\":\"img\"" && !hasSubstr outline "&lt;")]
+    pure (checks.filter (!·.2) |>.map (·.1))
 
 -- A site without parts: the sidebar's outline has the chapters at the top, each with its sections.
 

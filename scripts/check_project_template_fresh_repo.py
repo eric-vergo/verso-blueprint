@@ -15,7 +15,7 @@ if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
 from scripts.blueprint_harness_project_commands import rewrite_local_blueprint_dependency
-from scripts.blueprint_harness_utils import lean_low_priority_command
+from scripts.blueprint_harness_utils import lean_low_priority_command, use_private_replay_record
 
 
 def run(command: list[str], *, cwd: Path) -> None:
@@ -31,6 +31,7 @@ def resolve_output_path(path_text: str) -> Path:
 
 
 def main() -> int:
+    use_private_replay_record()
     parser = argparse.ArgumentParser(
         description="Materialize project_template as a fresh standalone repository and run its local CI script.",
     )

@@ -1,3 +1,6 @@
+# Released under Apache 2.0 license as described in the file LICENSE.
+# Authors: Eric Vergo, Claude (Anthropic)
+
 """Browser checks that a site's success colours follow its kernel replay.
 
 Green is a statement: it is drawn only where a kernel replay accepted the Lean code concerned.

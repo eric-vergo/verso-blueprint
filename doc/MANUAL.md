@@ -1858,7 +1858,17 @@ file explorer's:
 The outline comes from `-verso-data/blueprint-sidebar-outline.js`, which the
 generator writes beside the pages, with each title as the table of contents
 shows it (formulas and highlighted Lean code included, without the hover data
-that belongs to one page). Pages load it asynchronously, so no other script
+that belongs to one page). A title is stored as its nodes, not as rendered
+HTML: text as text, elements with their tags and attributes, and the markup of
+a formula typeset while the site was built as markup. The sidebar builds each
+title node by node, so text is always inserted as text whatever characters it
+holds; no element of a title gets an event handler, an inline style or an
+embedded document, a link leaves the site only for `http`, `https` or `mailto`,
+any other URL must stay in the site, and no element that runs, loads, embeds or
+plays something or takes input is created. In a formula's markup every URL
+must stay in the site (its glyphs are referenced within the page), and only the
+formula's `svg` keeps its inline style, limited to its vertical alignment and
+margins. Pages load it asynchronously, so no other script
 waits for it; until the tree is built, Verso's list is kept out of sight rather
 than seen turning into the tree (it shows after a few seconds should the script
 never finish, and at once when the outline cannot be loaded, with the current
@@ -3162,7 +3172,14 @@ kernel replay of what the declaration concerned depends on:
   file from the one the worker wrote, so the file must also be exactly the one
   the worker wrote (its size) and end with a complete line, and hold at least
   one declaration: both checkers accept an empty, metadata-only or cut-off file
-  with status 0. Status
+  with status 0. The generator reads the file and requires its SHA-256 key
+  (below) to be the one the worker computed while writing it. Each checker is
+  then given a read-only copy of its own, made after the checker before it
+  ended; the copy must have that key when it is made and again when its checker
+  has ended, and both checkers' program files must have the same SHA-256 after
+  the runs as before. Otherwise there is no verdict and nothing is recorded.
+  This does not detect a process running as the same user that changes a copy
+  while its checker runs and restores it before the checker ends. Status
   1 is a rejection only with the checker's words of rejection (`invalid: …`
   from `con-leche`, `rejected: …` from `con-ron`); status 1 with an uncaught
   exception is an error. Status 2 is a decline. Status 3 (in `con-ron`'s
@@ -3247,25 +3264,33 @@ kernel replay of what the declaration concerned depends on:
   project that uses a broad part of Mathlib has tens of thousands of constants
   to export and check and an export of several hundred megabytes.
 - **Not twice**: the key of an export both checkers accepted is recorded: the
-  SHA-256 of the export's contents and its count of declarations (as above), with
+  SHA-256 of the export's contents (of the SHA-256 of each 4 MiB piece of the
+  file, in order, and its length) and its count of declarations (as above), with
   both checkers, each by its name, the SHA-256 of its program file and its Lean
-  version. A later build writes the export again, and when its key is recorded
-  the checkers are not run; the page then says that an identical export was
-  accepted in an earlier run. Any change to a constant that a declaration
+  version. A later build writes the export again, the generator computes its
+  key from the file the worker wrote, and when that key is recorded the
+  checkers are not run; the page then says that an identical export was
+  accepted in an earlier run (a reproducible build says "in this run or, for an
+  identical export, in an earlier one"). Any change to a constant that a declaration
   depends on changes the export, and any change to either checker's file
-  changes the key. The record is the file `VERSO_BLUEPRINT_KERNEL_REPLAY_RECORD`
+  changes the key. When either checker's program file cannot be read, the
+  checker is not identified: the record is then neither read nor written, and
+  both checkers run. The record is the file `VERSO_BLUEPRINT_KERNEL_REPLAY_RECORD`
   names (empty for no record), or else `verso-blueprint/kernel-replay-checkers.json` in
   the user's cache directory (`~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or
   `~/.cache` elsewhere, `%LOCALAPPDATA%` on Windows; a file of its own, so that
-the record of a generator with one checker is left as it is). By default it is never in
-  the project's own folders: a record states that the checkers accepted
-  something, and a project cannot bring that statement with it; a path the
-  variable names is used as given, since the environment is the user's. Two
-  generators writing the record at once can lose an entry, which only means a
-  second check: the record is read again and merged just before it is
-  replaced. (Code that a build runs with the user's rights can write the
-  record, as it can write the site itself: building a project is trusting its
-  build.)
+  the record of a generator with one checker is left as it is). By default it
+  is not looked for in the project's own folders, and a path the variable names
+  is used as given. Two generators writing the record at once can lose an
+  entry, which only means a second check: the record is read again and merged
+  just before it is replaced. **The record is as trusted as the user's
+  account**: anything that runs as the user can write it, and its keys are
+  computed from inputs that are not secret. Building a project runs its own
+  code (its build and its generator) as the user, so a project can write an
+  acceptance into the record when it is built. To build a project you do not
+  trust without the record, set `VERSO_BLUEPRINT_KERNEL_REPLAY_RECORD` to the
+  empty string: nothing is then read from or written to a record, and both
+  checkers run on every build.
 - **The checkers**: `con-leche` and `con-ron` in `LEAN_SYSROOT`'s `bin` (Lake
   sets it), or beside the running `lean`; `VERSO_BLUEPRINT_CON_LECHE` and
   `VERSO_BLUEPRINT_CON_RON` name other programs. `VERSO_BLUEPRINT_KERNEL_CHECKER`

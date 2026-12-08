@@ -1,7 +1,6 @@
 /-
-Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
-Author: Eric Vergo
+Authors: Eric Vergo, Claude (Anthropic)
 -/
 
 import Lean.Util.Path
@@ -38,9 +37,11 @@ file to an empty environment. Its answer is read from its exit status first and 
 (`parseAnswer`): an acceptance needs status 0, its line `accepted N declarations` and `N` at
 least the count of declarations the generator finds in the file (`exportCensus`: its declaration
 records, one for the quotient package, none for the axioms the checkers have built in), which
-must also be exactly the file the worker wrote and end with a complete line; both checkers
-accept an empty or cut-off file with status 0. The replay accepts only when both checkers accept
-(`combineRuns`); a run stopped at a limit is reported as such, never as accepted.
+must also be exactly the file the worker wrote (its size and its SHA-256, `ExportKey`) and end
+with a complete line; both checkers accept an empty or cut-off file with status 0. Each checker
+reads a copy of its own (see "The record"). The replay accepts only when both checkers accept
+(`combineRuns`) and neither copy nor program file changed; a run stopped at a limit is reported as
+such, never as accepted.
 
 ## The worker
 
@@ -88,24 +89,39 @@ child; a checker starts no process of its own). What a process writes is kept up
 ## The record
 
 An export is not checked twice. The key of an accepted export is written to a record: the file
-`VERSO_BLUEPRINT_KERNEL_REPLAY_RECORD` names (empty for none), or else
-`verso-blueprint/kernel-replay-checkers.json` in the user's cache directory
-(`defaultRecordFile?`). The
-record is never looked for inside the project by default: a record says that the checkers
-accepted something, and a project must not be able to bring such a statement with it. A record
-named by the environment variable is where that variable says; the environment is the user's.
+`VERSO_BLUEPRINT_KERNEL_REPLAY_RECORD` names (empty for no record: nothing is read or written),
+or else `verso-blueprint/kernel-replay-checkers.json` in the user's cache directory
+(`defaultRecordFile?`). The record is not looked for inside the project by default, so a
+project's files are not read as a record.
+
 The key is the SHA-256 of the export's contents (`ExportKey`) and of its count of declaration
 records, together with both checkers (each program's name, the SHA-256 of its file and its Lean
-version). The export is written and hashed on every run, from the environment in memory, so an
-accepted key stands for exactly the constants that were checked, by exactly those programs. Two
-generators that write the record at once can lose an entry, which only means a second check:
-the record is read again and merged just before it is replaced.
+version). The export is written on every run, from the environment in memory, and its key is
+computed from the file the generator reads, which must be the file the worker wrote. Each checker
+is given a read-only copy of its own, made after the checker before it ended, which must have the
+export's key when it is made and again when its checker has ended; the checkers' program files
+must have the same digests after both runs as before. An acceptance is recorded only then. When a
+checker's file cannot be read, the checker is not identified, and the record is neither read nor
+written (`recordKey?`): both checkers run. Two generators that write the record at once can lose
+an entry, which only means a second check: the record is read again and merged just before it is
+replaced.
+
+What this does not guard against: a process running as the same user that changes a copy while
+its checker runs and restores it before the checker ends, or that swaps a program and swaps it
+back between the digests. The record itself is as trusted as the user's account: anything that
+runs as the user can write it, and its keys are computed from inputs that are not secret. Building
+a project runs the project's own code (its build and its generator) as the user, so a project
+that is built can write an acceptance into the record. Building it with
+`VERSO_BLUEPRINT_KERNEL_REPLAY_RECORD` set to the empty string uses no record: both checkers run
+on every build and nothing a build wrote earlier is taken as an acceptance.
 
 ## Finding the checkers
 
 `VERSO_BLUEPRINT_CON_LECHE` and `VERSO_BLUEPRINT_CON_RON` name the programs; otherwise each is
 looked for in `LEAN_SYSROOT`'s `bin` (Lake sets it) and beside the running program (a generator
-run by `lean --run`). No toolchain is asked for by name on the `PATH`.
+run by `lean --run`). No program the replay starts is looked for on the `PATH`: the checkers and
+the worker are run by absolute paths (`absoluteProgram`), and `nice`, `ps` and `sysctl` only from
+the system's own directories (`systemTool`), or not at all.
 `VERSO_BLUEPRINT_KERNEL_CHECKER=off` switches the replay off; any other value of that variable
 gives no verdict and says why. A toolchain that ships neither checker (Lean before 4.35) gives no
 verdict either, and the result names the Lean version.
@@ -299,12 +315,20 @@ private def commandOutput? (cmd : String) (args : Array String) : IO (Option Str
     return if out.exitCode == 0 then some out.stdout else none
   catch _ => return none
 
-/-- `cmd` from the first of `dirs` that has it, else `cmd` itself (looked for on the `PATH`). -/
-private def systemTool (cmd : String) (dirs : List String) : IO String := do
+/-- `cmd` from the first of the system directories `dirs` that has it; `none` when none has it.
+A tool is never looked for on the `PATH`, which the environment can point anywhere. -/
+private def systemTool (cmd : String) (dirs : List String) : IO (Option String) := do
   for dir in dirs do
     let path := FilePath.mk dir / cmd
-    if ← path.pathExists then return path.toString
-  return cmd
+    if ← path.pathExists then return some path.toString
+  return none
+
+/-- `program` as an absolute path: relative to the current directory when it is not absolute, so
+that a program is never looked for on the `PATH`. -/
+def absoluteProgram (program : String) : IO String := do
+  let path := FilePath.mk program
+  if path.isAbsolute then return program
+  return ((← IO.currentDir) / path).toString
 
 /-- The number on the line of `text` that starts with `key` (`/proc` style: `MemTotal:  8 kB`). -/
 def procField? (text key : String) : Option Nat :=
@@ -317,7 +341,7 @@ def procField? (text key : String) : Option Nat :=
 /-- The machine's physical memory, in bytes, when it can be found. -/
 def physicalMemory? : IO (Option Nat) := do
   if Platform.isOSX then
-    let sysctl ← systemTool "sysctl" ["/usr/sbin", "/sbin"]
+    let some sysctl ← systemTool "sysctl" ["/usr/sbin", "/sbin"] | return none
     return (← commandOutput? sysctl #["-n", "hw.memsize"]).bind (·.trimAscii.copy.toNat?)
   try
     return (procField? (← IO.FS.readFile "/proc/meminfo") "MemTotal:").map (· * 1024)
@@ -356,7 +380,7 @@ def processMemory? (pid : UInt32) : IO (Option Nat) := do
     if let some text := status then
       if let some anon := procField? text "RssAnon:" then
         return some ((anon + (procField? text "VmSwap:").getD 0) * 1024)
-  let ps ← systemTool "ps" ["/bin", "/usr/bin"]
+  let some ps ← systemTool "ps" ["/bin", "/usr/bin"] | return none
   let some out ← commandOutput? ps #["-o", "rss=", "-p", toString pid] | return none
   return out.trimAscii.copy.toNat?.map (· * 1024)
 
@@ -652,9 +676,8 @@ private structure Sink where
   limit? : Option Nat
   deadline : Nat
 
-private def Sink.flush (sink : Sink) : IO Unit := do
-  let piece ← sink.buffer.modifyGet fun b => (b, ByteArray.emptyWithCapacity 0)
-  if piece.isEmpty then return
+/-- Write the piece `piece` to the file and hash it. -/
+private def Sink.emit (sink : Sink) (piece : ByteArray) : IO Unit := do
   sink.handle.write piece
   sink.digests.modify (·.push (Task.spawn fun _ => Sha256.digest piece))
   let bytes ← sink.bytes.modifyGet fun n => (n + piece.size, n + piece.size)
@@ -665,23 +688,49 @@ private def Sink.flush (sink : Sink) : IO Unit := do
     sink.stopped.set (some .timedOut)
     throw (IO.userError "the export went over the time limit")
 
+/-- Write the whole pieces of `pieceSize` bytes that the buffer holds; with `all`, also the
+shorter rest, which is then the last piece of the export. -/
+private def Sink.flush (sink : Sink) (all : Bool := false) : IO Unit := do
+  let buffer ← sink.buffer.modifyGet fun b => (b, ByteArray.emptyWithCapacity 0)
+  let mut start := 0
+  while start + pieceSize ≤ buffer.size do
+    sink.emit (buffer.extract start (start + pieceSize))
+    start := start + pieceSize
+  let rest := buffer.extract start buffer.size
+  if !all then sink.buffer.set rest
+  else if !rest.isEmpty then sink.emit rest
+
 private def Sink.put (sink : Sink) (bytes : ByteArray) : IO Unit := do
   let size ← sink.buffer.modifyGet fun b => let b := b ++ bytes; (b.size, b)
   if size ≥ pieceSize then sink.flush
 
-/-- What names an export by its contents: its length and the SHA-256 of the SHA-256 digests of
-its pieces (of `pieceSize` bytes, cut at the end of the line that fills one), in hexadecimal. -/
+/-- What names an export by its contents: its length, and the SHA-256, in hexadecimal, of the
+SHA-256 digests of its consecutive pieces of `pieceSize` bytes (the last one shorter) followed by
+its length in decimal. It depends on the bytes alone (`ExportKey.of`): the worker computes it as
+it writes the export, and the generator again from the file the checkers are given
+(`readExport`). -/
 structure ExportKey where
   bytes : Nat
   hash : String
 deriving Repr, Inhabited, DecidableEq, ToJson, FromJson
 
+/-- The key of an export of `bytes` bytes whose pieces have the SHA-256 digests `digests`. -/
+private def keyOf (digests : Array ByteArray) (bytes : Nat) : ExportKey :=
+  let all := digests.foldl (· ++ ·) (ByteArray.emptyWithCapacity (32 * digests.size))
+  { bytes, hash := Sha256.hex (all ++ (toString bytes).toUTF8) }
+
+/-- The key of an export whose contents are `data`. -/
+def ExportKey.of (data : ByteArray) : ExportKey := Id.run do
+  let mut digests := #[]
+  let mut start := 0
+  while start < data.size do
+    let stop := min data.size (start + pieceSize)
+    digests := digests.push (Sha256.digest (data.extract start stop))
+    start := stop
+  return keyOf digests data.size
+
 private def Sink.key (sink : Sink) : IO ExportKey := do
-  let mut all := ByteArray.emptyWithCapacity 0
-  for digest in ← sink.digests.get do
-    all := all ++ digest.get
-  let bytes ← sink.bytes.get
-  return { bytes, hash := Sha256.hex (all ++ (toString bytes).toUTF8) }
+  return keyOf ((← sink.digests.get).map (·.get)) (← sink.bytes.get)
 
 /-- Write `roots` and every constant they depend on to `file`, in the export format of the Lean
 toolchain, with its exporter. Gives the constants written and the export's key, or why the
@@ -718,7 +767,7 @@ private def writeExport (env : Environment) (roots : Array Name) (file : FilePat
   let before ← IO.setStdout stream
   let written ← try
       let (_, state) ← StateT.run (ReaderT.run action { env }) state
-      sink.flush
+      sink.flush (all := true)
       discard <| IO.setStdout before
       pure (some state.visitedConstants.toArray)
     catch e =>
@@ -804,7 +853,8 @@ private partial def readCapped (stream : IO.FS.Handle) (limit : Nat) : IO String
   return valid.getD (String.ofList (bytes.toList.filterMap fun b =>
     if b < 128 then some (Char.ofNat b.toNat) else none))
 
-/-- Run `cmd` with `args` and `env` at a lower priority (through `nice`, when there is one),
+/-- Run the program `cmd` (made absolute, `absoluteProgram`) with `args` and `env` at a lower
+priority (through the system's `nice`, `/usr/bin/nice` or `/bin/nice`, when there is one),
 killing it when the clock passes `deadline` (`IO.monoMsNow`) or when its memory passes
 `memoryLimit?` (`processMemory?`, looked at every `sampleMs`). The process stays in this
 process's process group, so that
@@ -816,8 +866,14 @@ private def runLimited (cmd : String) (args : Array String)
   if (← IO.monoMsNow) ≥ deadline then return .timedOut
   let spawn (cmd : String) (args : Array String) :=
     IO.Process.spawn { cmd, args, env, stdin := .null, stdout := .piped, stderr := .piped }
-  let child ← try spawn "nice" (#["-n", "10", cmd] ++ args) catch _ =>
-    try spawn cmd args catch e => return .notStarted (toString e)
+  let cmd ← absoluteProgram cmd
+  let nice? ← systemTool "nice" ["/usr/bin", "/bin"]
+  let child ← try
+      match nice? with
+      | some nice => spawn nice (#["-n", "10", cmd] ++ args)
+      | none => spawn cmd args
+    catch _ =>
+      try spawn cmd args catch e => return .notStarted (toString e)
   let stdout ← IO.asTask (readCapped child.stdout outputLimit) Task.Priority.dedicated
   let stderr ← IO.asTask (readCapped child.stderr outputLimit) Task.Priority.dedicated
   let finish (r : RunEnd) : IO RunEnd := do
@@ -1039,23 +1095,67 @@ def CensusParts.census (p : CensusParts) : ExportCensus :=
 def censusOf (bytes : ByteArray) : ExportCensus :=
   ({} : CensusParts).add bytes |>.census
 
-/-- `ExportCensus` of the file `file`, read in pieces (a line is never cut: a piece is cut after a
-newline). -/
-def exportCensus (file : FilePath) : IO ExportCensus := do
+/-- The next `pieceSize` bytes of `handle`, fewer only at its end. -/
+private def readPiece (handle : IO.FS.Handle) : IO ByteArray := do
+  let mut piece := ByteArray.emptyWithCapacity 0
+  repeat
+    if piece.size ≥ pieceSize then break
+    let chunk ← handle.read (pieceSize - piece.size).toUSize
+    if chunk.isEmpty then break
+    piece := piece ++ chunk
+  return piece
+
+/-- How many pieces of an export are hashed at once while it is read. -/
+private def piecesInFlight : Nat := 8
+
+/-- `ExportCensus` and `ExportKey` of the file `file`, from one reading of it: in pieces of
+`pieceSize` bytes, which are hashed in parallel, while its lines are counted (a line is never cut:
+what follows the last newline of a piece is counted with the next). -/
+def readExport (file : FilePath) : IO (ExportCensus × ExportKey) := do
   let handle ← IO.FS.Handle.mk file .read
   let mut parts : CensusParts := {}
   let mut carry := ByteArray.emptyWithCapacity 0
+  let mut digests : Array (Task ByteArray) := #[]
+  let mut bytes := 0
   repeat
-    let chunk ← handle.read (4 * 1024 * 1024)
-    if chunk.isEmpty then break
-    let data := carry ++ chunk
+    let piece ← readPiece handle
+    if piece.isEmpty then break
+    bytes := bytes + piece.size
+    -- at most `piecesInFlight` pieces are held for hashing at once
+    if piecesInFlight ≤ digests.size then
+      discard <| IO.wait digests[digests.size - piecesInFlight]!
+    digests := digests.push (Task.spawn fun _ => Sha256.digest piece)
+    let data := carry ++ piece
     -- count the complete lines; keep the rest for the next piece
     let mut cut := data.size
     while cut > 0 && data.get! (cut - 1) != 10 do cut := cut - 1
     parts := parts.add (data.extract 0 cut)
     carry := data.extract cut data.size
   parts := parts.add carry
-  return parts.census
+  return (parts.census, keyOf (digests.map (·.get)) bytes)
+
+/-- Copy the export `source` to the new file `target`, in pieces of `pieceSize` bytes, and give
+the key of the bytes written (`ExportKey`). The copy is then made read-only for its owner. -/
+def copyExport (source target : FilePath) : IO ExportKey := do
+  let input ← IO.FS.Handle.mk source .read
+  let output ← IO.FS.Handle.mk target .writeNew
+  let mut digests : Array (Task ByteArray) := #[]
+  let mut bytes := 0
+  repeat
+    let piece ← readPiece input
+    if piece.isEmpty then break
+    output.write piece
+    bytes := bytes + piece.size
+    if piecesInFlight ≤ digests.size then
+      discard <| IO.wait digests[digests.size - piecesInFlight]!
+    digests := digests.push (Task.spawn fun _ => Sha256.digest piece)
+  output.flush
+  IO.setAccessRights target { user := { read := true } }
+  return keyOf (digests.map (·.get)) bytes
+
+/-- `ExportCensus` of the file `file` (`readExport`). -/
+def exportCensus (file : FilePath) : IO ExportCensus :=
+  (·.1) <$> readExport file
 
 /-! ## The replay -/
 
@@ -1232,20 +1332,39 @@ def prepareExport (loaded : LoadedModules) (projectDirs : Array FilePath)
     constants := constants.size, origins := originsOf loaded projectDirs constants
     key? := some key }
 
-/-- The identity of a checker program in the record's key: its name, the SHA-256 of its file
-and its Lean version. -/
-def checkerIdentity (name : String) (program : FilePath) (version : Option String) :
-    IO (String × Option String) := do
-  let sha? ← try some <$> (Sha256.hex <$> IO.FS.readBinFile program) catch _ => pure none
-  return (s!"{name} {sha?.getD "?"} {version.getD "?"}", sha?)
+/-- The SHA-256 of the checker program `program`'s file, in hexadecimal; `none` when the file
+cannot be read. -/
+def checkerDigest (program : FilePath) : IO (Option String) :=
+  try some <$> (Sha256.hex <$> IO.FS.readBinFile program) catch _ => pure none
+
+/-- The key under which the record keeps an acceptance of the export `key`, of `records`
+declaration records, by the checkers `checkers` (each by its name and the SHA-256 of its program
+file) of the Lean version `version`. `none` when a checker's digest is missing: a checker whose
+file could not be read is not identified, so an acceptance by it is neither looked up in the
+record nor added to it. -/
+def recordKey? (checkers : Array (String × Option String)) (version : Option String)
+    (key : ExportKey) (records : Nat) : Option String := do
+  let ids ← checkers.mapM fun (name, sha?) => sha?.map (s!"{name} {·} {version.getD "?"}")
+  return Sha256.hexOfString
+    s!"export 3\n{"\n".intercalate ids.toList}\n{key.bytes}\n{key.hash}\n{records}"
 
 /-- The second half of a replay: have both checkers of `toolchain` check the export `file` that
 `prepared` describes, one after the other, unless the record has it as accepted by both, and give
-the replay's result. Before a checker runs, the file must be the one the worker wrote (its size)
-and end with a complete line; its declaration records are counted (`exportCensus`) for the
-checkers' counts to be held to. -/
-def checkExport (config : ReplayConfig) (toolchain : Toolchain) (prepared : Prepared)
-    (file : FilePath) (deadline : Nat) : IO Replay.Result := do
+the replay's result. `digest` gives the SHA-256 of a checker's program file (`checkerDigest`;
+`none` when it cannot be read).
+
+Before the checkers run, the file must be the one the worker wrote (its key: its size and its
+SHA-256, `readExport`) and end with a complete line; its declaration records are counted for the
+checkers' counts to be held to. The record is used only when every checker's digest is known
+(`recordKey?`), with the key of the file as the generator read it.
+
+Each checker is given a copy of its own (`copyExport`), made after the checker before it has
+ended, and read-only: the copy must have the export's key when it is made and again when the
+checker has ended. The checkers' program files are hashed again when both have ended and must
+have the digests they had before. Otherwise the replay gives no verdict and records nothing. -/
+def checkExportWith (config : ReplayConfig) (toolchain : Toolchain)
+    (digest : FilePath → IO (Option String)) (prepared : Prepared) (file : FilePath)
+    (deadline : Nat) : IO Replay.Result := do
   let say (line : String) : IO Unit := do
     if config.progress then IO.eprintln s!"Kernel replay: {line}"
   let version := toolchain.version
@@ -1268,38 +1387,49 @@ def checkExport (config : ReplayConfig) (toolchain : Toolchain) (prepared : Prep
       return ← finish { base with outcome := .timedOut, limitSeconds := some config.limitSeconds }
     | _, _ =>
       return ← finish { base with message := prepared.message <|> some "no export was written" }
-  let census ← try exportCensus file catch e =>
+  let (census, read) ← try readExport file catch e =>
     return ← finish { base with message := some s!"the export could not be read: {e}" }
-  if census.bytes != key.bytes || !census.endsWithNewline then
+  if read != key || !census.endsWithNewline then
+    let contents := if census.bytes == key.bytes && read.hash != key.hash then
+      ", with other contents" else ""
     return ← finish { base with message := some s!"the export file is not the one that was \
-      written ({census.bytes} bytes, {key.bytes} written{if census.endsWithNewline then "" else
-        ", and its last line is not complete"})" }
+      written ({census.bytes} bytes, {key.bytes} written{contents}{if census.endsWithNewline
+        then "" else ", and its last line is not complete"})" }
   -- both checkers accept an export without a declaration with status 0: that is no acceptance
   if census.records == 0 then
     return ← finish { base with message := some "the export holds no declaration record" }
   let base := { base with records := census.records }
-  let mut ids := #[]
-  let mut shas := #[]
-  for (name, program) in toolchain.checkers do
-    let (id, sha?) ← checkerIdentity name program version
-    ids := ids.push id
-    shas := shas.push sha?
-  let recordKey := Sha256.hexOfString
-    s!"export 2\n{"\n".intercalate ids.toList}\n{key.bytes}\n{key.hash}\n{census.records}"
-  let recorded ← readRecord config.record?
-  if recorded.contains recordKey then
-    say s!"an identical export ({mebibytes key.bytes} MiB) was accepted by both checkers before"
-    let checkers := (toolchain.checkers.zip shas).map fun ((name, _), sha256) =>
-      ({ name, version, sha256, answer := .accepted } : Replay.CheckerRun)
-    return ← finish { base with outcome := .accepted, recorded := true, checkers }
+  let shas ← toolchain.checkers.mapM fun (_, program) => digest program
+  let recordAs? := recordKey? ((toolchain.checkers.map (·.1)).zip shas) version read
+    census.records
+  if let some recordKey := recordAs? then
+    if (← readRecord config.record?).contains recordKey then
+      say s!"an identical export ({mebibytes key.bytes} MiB) was accepted by both checkers before"
+      let checkers := (toolchain.checkers.zip shas).map fun ((name, _), sha256) =>
+        ({ name, version, sha256, answer := .accepted } : Replay.CheckerRun)
+      return ← finish { base with outcome := .accepted, recorded := true, checkers }
+  else
+    say "a checker's program file could not be read, so the record of accepted exports is \
+      not used"
   let mut runs : Array Replay.CheckerRun := #[]
+  -- why the runs say nothing about the export the worker wrote, by the programs identified
+  let mut spoiled : Option String := none
   for ((name, program), sha256) in toolchain.checkers.zip shas do
     say s!"checking {counted prepared.constants "constant"} ({mebibytes key.bytes} MiB, \
       {counted census.records "declaration record"}) with {name}"
+    let copy := file.addExtension s!"{runs.size}"
+    let copied ← try some <$> copyExport file copy catch _ => pure none
+    if copied != some key then
+      try IO.FS.removeFile copy catch _ => pure ()
+      spoiled := some s!"the copy of the export made for {name} is not the export that was \
+        written"
+      break
     let start ← IO.monoMsNow
     let ending ← runLimited program.toString
-      #["--verified", s!"--jobs={config.jobs}", file.toString] #[] deadline config.memoryLimit?
+      #["--verified", s!"--jobs={config.jobs}", copy.toString] #[] deadline config.memoryLimit?
     let ms := (← IO.monoMsNow) - start
+    let after? ← try some <$> (·.2) <$> readExport copy catch _ => pure none
+    try IO.FS.removeFile copy catch _ => pure ()
     let run : Replay.CheckerRun := { name, version, sha256, answer := .noAnswer, ms := some ms }
     let run ← match ending with
       | .notStarted error =>
@@ -1312,14 +1442,31 @@ def checkExport (config : ReplayConfig) (toolchain : Toolchain) (prepared : Prep
         pure { run with answer, declarations, message
                         peakBytes := if peak == 0 then none else some peak }
     runs := runs.push run
+    if after? != some key then
+      spoiled := some s!"the copy of the export that {name} was given changed while it ran"
+      break
+  if spoiled.isNone then
+    let now ← toolchain.checkers.mapM fun (_, program) => digest program
+    for (((name, _), before), after) in (toolchain.checkers.zip shas).zip now do
+      if spoiled.isNone && before != after then
+        spoiled := some s!"the program file of {name} changed while the replay ran"
+  if let some why := spoiled then
+    return ← finish { base with checkers := runs, message := some why }
   let (outcome, message) := combineRuns runs
   let result := { base with outcome, message, checkers := runs }
   let result := match outcome with
     | .timedOut => { result with limitSeconds := some config.limitSeconds }
     | .overMemory => { result with memoryLimit := config.memoryLimit? }
     | _ => result
-  if outcome == .accepted then addToRecord config.record? recordKey
+  if outcome == .accepted then
+    if let some recordKey := recordAs? then addToRecord config.record? recordKey
   finish result
+
+/-- `checkExportWith` with the digests of the checkers' program files read from the disk
+(`checkerDigest`). -/
+def checkExport (config : ReplayConfig) (toolchain : Toolchain) (prepared : Prepared)
+    (file : FilePath) (deadline : Nat) : IO Replay.Result :=
+  checkExportWith config toolchain checkerDigest prepared file deadline
 
 /-- How a worker process ended (`runWorker`). -/
 inductive WorkerEnd where

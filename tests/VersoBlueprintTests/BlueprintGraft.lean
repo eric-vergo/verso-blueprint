@@ -161,6 +161,27 @@ private def facetProjectionGroup : Informal.PreviewManifest.GroupRelation :=
     !hasSubstr proof "class=\"bp_extra_slot bp_extra_slot_used_by\"" &&
     !hasSubstr proof "bp_code_panel_wrapper"
 
+/- A grafted node's Lean chip says what the site's kernel replay established, as the node on its
+own page does: with an accepted replay that checked its declaration, the chip does not say that
+the site was generated without a replay; without a replay, it does. -/
+#guard
+  let decl : Data.ExternalRef := {
+    Data.ExternalRef.ofName `Graft.replayed with
+      provenance := .inWorkspace `Graft.Module "/abs/Graft/Module.lean"
+      provedStatus := .proved, kind := .theorem }
+  let entry := { facetProjectionEntry .statement with
+    codeData := some { externalDecls := #[decl] } }
+  let content : Informal.PreviewManifest.BlockRender.RenderedContent := {
+    body := Html.ofString "Body", codeBodies := #[Html.ofString "Code"] }
+  let accepted : Informal.Replay.Result := {
+    outcome := .accepted, declarations := #[`Graft.replayed], constants := 1, records := 1 }
+  let render (replay? : Option Informal.Replay.Result) :=
+    (Informal.PreviewManifest.BlockRender.renderWithRenderedContent { replay? } entry content)
+      |>.render
+  hasSubstr (render none) Informal.Replay.noReplayText &&
+    !hasSubstr (render (some accepted)) Informal.Replay.noReplayText &&
+    hasSubstr (render (some accepted)) "both accepted it"
+
 /- An unattached proof does not borrow the statement's code metadata or panels. -/
 /-- info: true -/
 #guard_msgs in

@@ -1,3 +1,8 @@
+/*
+ * Released under Apache 2.0 license as described in the file LICENSE.
+ * Authors: Eric Vergo, Claude (Anthropic)
+ */
+
 /* Highlighted Lean code everywhere on a Blueprint site: the Lean column, the code panels, the
    Lean code of the running text (blocks and inline code) and the hovers. Each colour is a
    variable, so that a theme (the dark theme, for example) can replace the palette. The code

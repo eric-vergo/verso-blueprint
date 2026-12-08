@@ -1,3 +1,6 @@
+# Released under Apache 2.0 license as described in the file LICENSE.
+# Authors: Eric Vergo, Claude (Anthropic)
+
 """Browser checks for the Project Stats page that generators add to every site.
 
 The page is reached from the table of contents, draws progress statuses with the shared status

@@ -1,4 +1,9 @@
 /*
+ * Released under Apache 2.0 license as described in the file LICENSE.
+ * Authors: Eric Vergo, Claude (Anthropic)
+ */
+
+/*
  * The animations switch.
  *
  * A page has motion when it contains an element with the attribute

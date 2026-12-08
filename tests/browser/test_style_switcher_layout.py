@@ -1,3 +1,6 @@
+# Released under Apache 2.0 license as described in the file LICENSE.
+# Authors: Eric Vergo, Claude (Anthropic)
+
 """Browser checks that the Blueprint style switcher never covers the page's text.
 
 On a site without the Blueprint sidebar the switcher sits in the foot of the table of contents,

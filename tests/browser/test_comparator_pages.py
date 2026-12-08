@@ -1,3 +1,6 @@
+# Released under Apache 2.0 license as described in the file LICENSE.
+# Authors: Eric Vergo, Claude (Anthropic)
+
 """Browser checks of the Comparator pages (`Informal.Commands.Comparator`).
 
 Sites are generated from `comparator_site_fixture/`, a small library and three Comparator

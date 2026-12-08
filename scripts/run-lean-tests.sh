@@ -17,3 +17,10 @@ python3 tests/integration/check_source_schema.py
 python3 tests/integration/check_lean_run_external_markup.py
 python3 tests/integration/check_embedded_asset_cache.py
 python3 tests/integration/check_vbp_failure_protocol.py
+
+# A copy of the project template built alone in an empty directory, with the dependency it
+# declares: Lake fetches the pinned packages, so this runs on a local machine and not in CI
+# (where `CI` is set). `BP_SKIP_TEMPLATE_STANDALONE=1` leaves it out.
+if [[ -z "${CI:-}" && "${BP_SKIP_TEMPLATE_STANDALONE:-}" != "1" ]]; then
+  python3 scripts/check_project_template_standalone.py
+fi

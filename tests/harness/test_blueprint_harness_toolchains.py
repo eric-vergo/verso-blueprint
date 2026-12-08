@@ -324,7 +324,9 @@ class BlueprintHarnessToolchainTests(unittest.TestCase):
 
         self.assertIsNotNone(match)
         assert match is not None
-        self.assertEqual(match.group("ref"), active_release_branch(PACKAGE_ROOT))
+        # A full commit pins the template to one revision; a branch must be the active release's.
+        if not re.fullmatch(r"[0-9a-f]{40}", match.group("ref") or ""):
+            self.assertEqual(match.group("ref"), active_release_branch(PACKAGE_ROOT))
 
     def test_root_release_dependencies_track_managed_release_pins(self) -> None:
         text = (PACKAGE_ROOT / "lakefile.lean").read_text(encoding="utf-8")

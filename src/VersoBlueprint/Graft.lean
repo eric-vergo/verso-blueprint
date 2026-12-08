@@ -162,7 +162,9 @@ private def renderManualGraftNode
               -- to this placement itself
               declHrefOf := fun e decl =>
                 (Informal.TraversalIndex.ExternalDeclAnchors.declHref? state e.label decl).filter
-                  (some · != (state.externalTags[id]?).map (·.relativeLink)) }
+                  (some · != (state.externalTags[id]?).map (·.relativeLink))
+              -- the chip's mark says what the site's kernel replay established, as elsewhere
+              replay? := Informal.ReplayView.replay? state }
             nodeAttrs := fun node => state.htmlId id ++ manualNodeAttrs node }
           node
           entry

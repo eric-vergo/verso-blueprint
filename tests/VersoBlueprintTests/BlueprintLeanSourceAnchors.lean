@@ -1,7 +1,6 @@
 /-
-Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
-Author: Eric Vergo
+Authors: Eric Vergo, Claude (Anthropic)
 -/
 
 import VersoBlueprintTests.Blueprint.Support
@@ -75,7 +74,7 @@ private def modulePath : String := "VersoBlueprintTests/BlueprintLeanSourceAncho
     LeanSourceAnchor.rootAttrs #[] == #[]
 
 -- The rendered page carries the anchors on node roots, declaration rows, and the panel heading.
--- The source range of a declaration starts at its doc comment (line 23 of this file).
+-- The source range of a declaration starts at its doc comment (line 22 of this file).
 /-- info: true -/
 #guard_msgs in
 #eval
@@ -85,8 +84,8 @@ private def modulePath : String := "VersoBlueprintTests/BlueprintLeanSourceAncho
       hasSubstr out s!"data-lean-decls=\"{squareName}\"" &&
       hasSubstr out s!"data-lean-decls=\"{nonnegName}\"" &&
       countSubstr out s!"data-lean-decl=\"{squareName}\"" == 2 &&
-      hasSubstr out s!"data-lean-source=\"{modulePath}:23:0-24:41\"" &&
-      hasSubstr out s!"data-lean-source=\"{modulePath}:26:0-27:76\"" &&
+      hasSubstr out s!"data-lean-source=\"{modulePath}:22:0-23:41\"" &&
+      hasSubstr out s!"data-lean-source=\"{modulePath}:25:0-26:76\"" &&
       hasSubstr out s!"href=\"lean:decl/{squareName}\"" &&
       hasSubstr out s!"href=\"lean:decl/{nonnegName}\"" &&
       countSubstr out "class=\"bp_lean_jumps\"" == 2 &&

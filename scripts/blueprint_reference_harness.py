@@ -63,6 +63,7 @@ from scripts.blueprint_harness_references import (
     sync_reference_blueprints,
 )
 from scripts.blueprint_harness_utils import (
+    use_private_replay_record,
     StepFailure,
     format_command,
     lean_low_priority_command,
@@ -1441,6 +1442,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    use_private_replay_record()
     parser = build_parser()
     args = parser.parse_args()
     return args.func(args)

@@ -237,7 +237,16 @@ the test driver, and is useful when that broader local check is intended.
 
 The full `./scripts/run-lean-tests.sh` suite also runs Python integration checks,
 including validation of Lean-serialized provenance fixtures against the generated
-JSON Schema. Install `tests/integration/requirements.txt` in your Python
+JSON Schema. Outside CI it ends with `scripts/check_project_template_standalone.py`,
+which copies `project_template` alone into an empty directory, builds it and its
+site with the dependency the template declares (Lake fetches the pinned packages)
+and checks that Lake resolved this fork at the pinned commit; set
+`BP_SKIP_TEMPLATE_STANDALONE=1` to leave it out. Every script that builds a site
+(`run-lean-tests.sh`, the browser suite, the template and math-lint smoke checks,
+the test-blueprint and reference harnesses) names a private record of accepted
+kernel replays first (`use_private_replay_record` in
+`scripts/blueprint_harness_utils.py`), so no test reads or writes the user's own
+record. Install `tests/integration/requirements.txt` in your Python
 environment before running that suite (CI installs it automatically). To run the
 schema check alone:
 

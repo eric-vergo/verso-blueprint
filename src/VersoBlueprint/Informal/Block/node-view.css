@@ -1,4 +1,9 @@
 /*
+ * Released under Apache 2.0 license as described in the file LICENSE.
+ * Authors: Eric Vergo, Claude (Anthropic)
+ */
+
+/*
  * Node view (`Informal.NodeView`): one Blueprint node as a unit, the informal
  * statement beside its Lean declarations. The body reuses the side-by-side
  * grid (`.bp_sbs`); this file adds the card around it, the header, the footer
