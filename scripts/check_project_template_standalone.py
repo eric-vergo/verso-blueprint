@@ -31,7 +31,7 @@ TEMPLATE_ROOT = PACKAGE_ROOT / "project_template"
 if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
-from scripts.blueprint_harness_utils import lean_low_priority_command
+from scripts.blueprint_harness_utils import lean_low_priority_command, use_private_replay_record
 
 PREFIX = "[project-template-standalone]"
 REQUIRE_PATTERN = re.compile(
@@ -89,6 +89,7 @@ def place_local_clone(project_dir: Path, name: str, source: Path) -> None:
 
 
 def main() -> int:
+    use_private_replay_record()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--local-clone",

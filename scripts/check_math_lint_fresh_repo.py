@@ -14,7 +14,7 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
-from scripts.blueprint_harness_utils import lean_low_priority_command
+from scripts.blueprint_harness_utils import lean_low_priority_command, use_private_replay_record
 
 SMOKE_SOURCE = """import Verso
 import VersoManual
@@ -219,6 +219,7 @@ def run_case(project_dir: Path, case: Case) -> None:
 
 
 def main() -> int:
+    use_private_replay_record()
     parser = argparse.ArgumentParser(
         description=(
             "Materialize fresh consumer Blueprint projects and verify KaTeX math lint "

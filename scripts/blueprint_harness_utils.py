@@ -125,5 +125,26 @@ def print_failure_summary(failures: list[StepFailure], *, prefix: str) -> int:
     return 1
 
 
+REPLAY_RECORD_VARIABLE = "VERSO_BLUEPRINT_KERNEL_REPLAY_RECORD"
+
+
+def use_private_replay_record() -> Path:
+    """Point the kernel replay's record of accepted exports at a new private file for this process
+    and every process it starts, and remove it when the process ends.
+
+    A script that builds sites runs generators that replay their Lean code and record what both
+    checkers accepted; with this, nothing it builds reads or writes the user's own record (by
+    default in the user's cache directory)."""
+    import atexit
+    import shutil
+    import tempfile
+
+    directory = Path(tempfile.mkdtemp(prefix="verso-blueprint-replay-record-"))
+    atexit.register(shutil.rmtree, directory, True)
+    record = directory / "kernel-replay-checkers.json"
+    os.environ[REPLAY_RECORD_VARIABLE] = str(record)
+    return record
+
+
 def lean_low_priority_command(package_root: Path, *args: str) -> list[str]:
     return [str(package_root / "scripts" / "lean-low-priority"), *args]

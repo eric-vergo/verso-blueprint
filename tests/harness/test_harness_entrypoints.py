@@ -52,6 +52,34 @@ class HarnessEntrypointSmokeTests(unittest.TestCase):
         self.assertGreater(assigned, 0)
         self.assertLess(assigned, conftest.find("def "))
 
+    def test_site_building_scripts_keep_the_replay_record_out_of_the_users_cache(self) -> None:
+        # every script that builds a site names a private record before it does anything else
+        for name in (
+            "check_project_template_standalone",
+            "check_project_template_fresh_repo",
+            "check_math_lint_fresh_repo",
+            "blueprint_test_blueprints",
+            "blueprint_reference_harness",
+        ):
+            with self.subTest(script=name):
+                text = (PACKAGE_ROOT / "scripts" / f"{name}.py").read_text(encoding="utf-8")
+                self.assertIn("def main() -> int:\n    use_private_replay_record()\n", text)
+
+    def test_private_replay_record_is_set_for_child_processes(self) -> None:
+        script = (
+            "import os, subprocess, sys\n"
+            "from scripts.blueprint_harness_utils import use_private_replay_record\n"
+            "record = use_private_replay_record()\n"
+            "child = subprocess.run([sys.executable, '-c', "
+            "'import os; print(os.environ[\"VERSO_BLUEPRINT_KERNEL_REPLAY_RECORD\"])'], "
+            "capture_output=True, text=True, check=True).stdout.strip()\n"
+            "print(child == str(record) and record.parent.is_dir() and "
+            "'verso-blueprint/kernel-replay-checkers.json' not in child)\n"
+        )
+        result = self.run_command([sys.executable, "-c", script])
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(result.stdout.strip(), "True")
+
     def test_blueprint_harness_help(self) -> None:
         result = self.run_command([sys.executable, "-m", "scripts.blueprint_harness", "--help"])
         self.assertEqual(result.returncode, 0, msg=result.stderr)

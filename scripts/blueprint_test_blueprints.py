@@ -27,6 +27,7 @@ from scripts.blueprint_harness_project_commands import (
     snapshot_tracked_project_manifest,
 )
 from scripts.blueprint_harness_utils import (
+    use_private_replay_record,
     StepFailure,
     format_command,
     lean_low_priority_command,
@@ -657,6 +658,7 @@ def _combined_pytest_args(args: argparse.Namespace, passthrough_args: list[str])
 
 
 def main() -> int:
+    use_private_replay_record()
     parser = build_parser()
     args, unknown_args = parser.parse_known_args()
     if args.cmd != "validate" and unknown_args:
