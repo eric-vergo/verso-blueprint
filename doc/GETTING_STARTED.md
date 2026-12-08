@@ -187,13 +187,14 @@ The included CI script first builds the project's Lean library artifacts, then
 runs the generator file through Lean:
 
 ```bash
-lake update
 ./scripts/ci-pages.sh
 ```
 
-Run `lake update` once after copying the template. After that, run
-`./scripts/ci-pages.sh` whenever you want the same local build-and-render check
-that the included GitHub Pages workflow uses. Internally that script uses:
+The template's `lake-manifest.json` pins this fork at the commit its
+`lakefile.lean` names, and every package below it, so a copy builds without
+`lake update`. Run `./scripts/ci-pages.sh` whenever you want the same local
+build-and-render check that the included GitHub Pages workflow uses.
+Internally that script uses:
 
 ```bash
 lake exe vbp build

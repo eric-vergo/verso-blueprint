@@ -16,12 +16,18 @@ from scripts.blueprint_harness_utils import (
 
 
 OFFICIAL_BLUEPRINT_REPOSITORY = "leanprover/verso-blueprint"
-OFFICIAL_BLUEPRINT_URL_PATTERNS = (
-    rf"https://github\.com/{OFFICIAL_BLUEPRINT_REPOSITORY}(?:\.git)?",
-    rf"git@github\.com:{OFFICIAL_BLUEPRINT_REPOSITORY}\.git",
-    rf"ssh://git@github\.com/{OFFICIAL_BLUEPRINT_REPOSITORY}\.git",
+# The fork whose `project_template` requires it; its projects are rewritten like upstream's.
+FORK_BLUEPRINT_REPOSITORY = "eric-vergo/verso-blueprint"
+OFFICIAL_BLUEPRINT_URL_PATTERNS = tuple(
+    pattern
+    for repository in (OFFICIAL_BLUEPRINT_REPOSITORY, FORK_BLUEPRINT_REPOSITORY)
+    for pattern in (
+        rf"https://github\.com/{repository}(?:\.git)?",
+        rf"git@github\.com:{repository}\.git",
+        rf"ssh://git@github\.com/{repository}\.git",
+    )
 )
-OFFICIAL_BLUEPRINT_SOURCE_DESCRIPTION = f"`{OFFICIAL_BLUEPRINT_REPOSITORY}`"
+OFFICIAL_BLUEPRINT_SOURCE_DESCRIPTION = f"`{OFFICIAL_BLUEPRINT_REPOSITORY}` or `{FORK_BLUEPRINT_REPOSITORY}`"
 OFFICIAL_BLUEPRINT_REQUIRE_PATTERN = re.compile(
     r'^(?P<indent>[ \t]*)require\s+VersoBlueprint\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?[ \t]*$',
     re.MULTILINE,

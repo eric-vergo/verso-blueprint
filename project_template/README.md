@@ -86,16 +86,21 @@ The important files are:
 4. Replace the addition, multiplication, and Collatz chapters with your own
    content.
 
-Typical commands:
+Typical command:
 
 ```bash
-lake update
 ./scripts/ci-pages.sh
 ```
 
-Run `lake update` once after copying the template. After that, use
-`./scripts/ci-pages.sh` whenever you want the same local build-and-render check
-that the included GitHub Pages workflow runs. The script delegates to the
+The template depends on this fork of Verso Blueprint
+(`eric-vergo/verso-blueprint`) at one commit, named in `lakefile.lean`, and
+`lake-manifest.json` pins that commit and every package it depends on. The first
+build fetches them at those revisions; no `lake update` is needed. To move to
+another commit, change it in `lakefile.lean` and run
+`lake update VersoBlueprint`.
+
+Use `./scripts/ci-pages.sh` whenever you want the same local build-and-render
+check that the included GitHub Pages workflow runs. The script delegates to the
 project helper:
 
 ```bash
