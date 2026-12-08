@@ -39,7 +39,9 @@ Lean 4.35 line; those commits are all contained in `v4.36.0`.
 - Build tooling: resident build sessions (`vbp build --resident`) and
   reproducible output options.
 - The [project template](./project_template/README.md) depends on this fork at
-  a pinned commit, so a copy of it builds on its own, outside this repository.
+  a pinned commit, so a copy of it builds on its own, outside this repository
+  (`scripts/check_project_template_standalone.py` builds such a copy; the local
+  run of `./scripts/run-lean-tests.sh` includes it).
 
 **What the kernel replay covers.** When a site is generated, the kernel replay
 checks each Lean declaration that a node of the site refers to (the
@@ -58,16 +60,23 @@ outside the project (in the user's cache directory, or in a file the user
 names), under the SHA-256 of the export and of each checker's program file,
 with the checkers' Lean version. A later build whose export is identical, byte
 for byte, and whose two checker programs are the same reuses that acceptance
-instead of running the checkers again, and its page says so. When a checker's
+instead of running the checkers again. Its page then says that the checkers
+accepted an export identical to this build's in an earlier run; a reproducible
+build's page says, for every build, that they accepted this build's export "in
+this run or, for an identical export, in an earlier one". When a checker's
 program file cannot be read, no acceptance is reused or recorded, and both
-checkers run. [doc/MANUAL.md](./doc/MANUAL.md) ("Kernel replay") gives the
-details.
+checkers run. The record is as trusted as the user's account: anything that
+runs as the user can write it, and building a project runs the project's own
+code as the user. To build a project you do not trust without the record, set
+`VERSO_BLUEPRINT_KERNEL_REPLAY_RECORD` to the empty string; both checkers then
+run on every build. [doc/MANUAL.md](./doc/MANUAL.md) ("Kernel replay") gives
+the details.
 
 The changes are written to be offered upstream: they are separate commits in
 upstream's style, with tests in the repository's Lean, harness and browser
 suites.
 
-**Licence:** the Apache License, Version 2.0 ([LICENSE](./LICENSE)), which the
+**License:** the Apache License, Version 2.0 ([LICENSE](./LICENSE)), which the
 source files' headers name; [NOTICE](./NOTICE) says where that statement comes
 from and how the fork's own files are marked.
 
@@ -355,9 +364,9 @@ The glyphs in generated pages are outlines of New Computer Modern fonts
 (`NewCMMath-Book`, `NewCMMath-Bold`, `NewCM10-Book`, `NewCM10-BookItalic`,
 `NewCM10-BoldItalic`), which are distributed under the GUST Font License (the
 LaTeX Project Public License, with the request that modified versions be
-renamed); LeAnTeX ships them with their licence text
+renamed); LeAnTeX ships them with their license text
 (`fonts/newcomputermodern/License.txt` in its repository). LeAnTeX itself is
-under the Apache 2.0 licence.
+under the Apache 2.0 license.
 Math in docstrings is rendered by KaTeX.
 
 Blueprint nodes can also carry raw external markup through labeled `tex` and
@@ -664,11 +673,11 @@ Verso Blueprint builds on:
 - [Lean 4](https://lean-lang.org/), the language and tooling used to elaborate
   the document and connect it to formal code
 - [PILean](https://github.com/eric-vergo/PILean), a pure Lean library under the
-  Apache 2.0 licence that lays out and draws the dependency graph; it is a Lake
+  Apache 2.0 license that lays out and draws the dependency graph; it is a Lake
   dependency, and none of its files are copied into this repository or into a
   generated site
-- [MD4Lean](https://github.com/acmepjz/md4lean), Lean bindings (MIT licence) to
-  the [md4c](https://github.com/mity/md4c) Markdown parser (MIT licence), with
+- [MD4Lean](https://github.com/acmepjz/md4lean), Lean bindings (MIT license) to
+  the [md4c](https://github.com/mity/md4c) Markdown parser (MIT license), with
   which Verso renders docstrings when a site is built; it is a Lake dependency
   of Verso, and the generated pages load no Markdown renderer of their own
 

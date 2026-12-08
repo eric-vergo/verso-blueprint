@@ -1547,16 +1547,17 @@ info: [(false, true, false, 0), (false, true, false, 0), (false, true, true, 1),
   let toolchain : Toolchain := {
     checkers := #[("con-leche", leche), ("con-ron", ron)], sysroot := dir
     version := some "4.35.0" }
-  let run (digests : Array (Option String)) : IO (Bool × Bool × Bool × Nat) := do
-    let r ← checkExportWith config toolchain digests prepared (dir / "export.ndjson")
+  -- `con-ron`'s file as unreadable when `missing`
+  let run (missing : Bool) : IO (Bool × Bool × Bool × Nat) := do
+    let digest (p : System.FilePath) := if missing && p == ron then pure none else checkerDigest p
+    let r ← checkExportWith config toolchain digest prepared (dir / "export.ndjson")
       ((← IO.monoMsNow) + 60000)
     let (exists_, keys) ← recordKeys dir
     return (r.recorded, r.outcome == .accepted && r.checkers.all (·.ms.isSome), exists_, keys)
-  let lecheSha ← checkerDigest leche
-  let one ← run #[lecheSha, none]
-  let two ← run #[lecheSha, none]
-  let both ← run #[lecheSha, ← checkerDigest ron]
-  let afterBoth ← run #[lecheSha, none]
+  let one ← run true
+  let two ← run true
+  let both ← run false
+  let afterBoth ← run true
   IO.FS.removeDirAll dir
   IO.println (repr [one, two, both, afterBoth])
 
@@ -1582,8 +1583,8 @@ info: [(false, true, false, 0), (false, true, false, 0), (false, true, true, 1),
 
 -- The key is of the file the checkers are given. An export accepted and recorded, then changed
 -- in one byte (same size, same records) before the second replay: not taken from the record, and
--- not checked, since it is not the export the worker wrote. An export changed while the checkers
--- run: not accepted, and not recorded.
+-- not checked, since it is not the export the worker wrote. A checker that changes the copy it
+-- was given before it accepts: no verdict, and nothing recorded.
 /--
 info: [("accepted", true, false), ("failed", true, true)]
 (true, 1)
@@ -1609,16 +1610,92 @@ info: [("accepted", true, false), ("failed", true, true)]
     (outcome second, second.checkers.isEmpty, hasSubstr second.whyNot "with other contents")])
   IO.println (repr keys)
   IO.FS.removeDirAll dir
-  -- a checker that changes the export before it accepts
+  -- a checker that changes the copy it was given (its last argument) before it accepts
   let dir ← IO.FS.createTempDir
-  let file := dir / "export.ndjson"
-  let rewrite := s!"printf '%s\\n' '\{\"meta\":\{}}' '\{\"thm\":\{}}' '\{\"thm\":[]}' > '{file}'"
+  let rewrite := "for f; do :; done; chmod u+w \"$f\"; \
+    printf '%s\\n' '{\"meta\":{}}' '{\"thm\":{}}' '{\"thm\":[]}' > \"$f\""
   let during ← checkWith dir (accepts "con-leche") (rewrite ++ "; " ++ accepts "con-ron")
     { record? := some (dir / "record.json") }
   let recorded ← (dir / "record.json").pathExists
   IO.FS.removeDirAll dir
-  IO.println (repr (outcome during, hasSubstr during.whyNot "changed while it was checked",
-    recorded))
+  IO.println (repr (outcome during, hasSubstr during.whyNot "changed while it ran", recorded))
+
+-- Each checker reads a copy of its own, made after the checker before it ended. The first checker
+-- replaces the export with another of the same size and records, the second puts the first back
+-- and both accept: the second checker's copy is not the export that was written, so there is no
+-- verdict and nothing is recorded.
+/-- info: ("failed", true, false, "{\"meta\":{}}\n{\"thm\":{}}\n{\"thm\":[]}\n") -/
+#guard_msgs in
+#eval show IO Unit from do
+  let dir ← IO.FS.createTempDir
+  let file := dir / "export.ndjson"
+  let put (second : String) :=
+    s!"printf '%s\\n' '\{\"meta\":\{}}' '\{\"thm\":\{}}' '{second}' > '{file}'"
+  let r ← checkWith dir (put "{\"thm\":[]}" ++ "; " ++ accepts "con-leche")
+    (put "{\"thm\":{}}" ++ "; " ++ accepts "con-ron") { record? := some (dir / "record.json") }
+  let recorded ← (dir / "record.json").pathExists
+  let left ← IO.FS.readFile file
+  IO.FS.removeDirAll dir
+  IO.println (repr (((toString (repr r.outcome)).drop "Informal.Replay.Outcome.".length).copy,
+    hasSubstr r.whyNot "is not the export that was written", recorded, left))
+
+-- A checker's program file that changes while the replay runs (the first checker rewrites the
+-- second, which still accepts): the acceptance is not by the programs that were identified, so
+-- there is no verdict and nothing is recorded under the earlier digests.
+/-- info: ("failed", true, false) -/
+#guard_msgs in
+#eval show IO Unit from do
+  let dir ← IO.FS.createTempDir
+  let ron := dir / "bin" / "con-ron"
+  let swap := s!"printf '%s\\n' '#!/bin/sh' \"{accepts "con-ron"}\" '# swapped' > '{ron}'"
+  let r ← checkWith dir (swap ++ "; " ++ accepts "con-leche") (accepts "con-ron")
+    { record? := some (dir / "record.json") }
+  let recorded ← (dir / "record.json").pathExists
+  IO.FS.removeDirAll dir
+  IO.println (repr (((toString (repr r.outcome)).drop "Informal.Replay.Outcome.".length).copy,
+    hasSubstr r.whyNot "program file of con-ron changed", recorded))
+
+-- No program the replay starts is looked for on the `PATH`: with a `nice` first on the `PATH`
+-- that answers "accepted" whatever it is asked to run, two checkers that reject still reject, and
+-- nothing is recorded. The replay runs in a process of its own, started with that `PATH`.
+/-- info: "rejected false" -/
+#guard_msgs in
+#eval show IO Unit from do
+  let dir ← IO.FS.createTempDir
+  IO.FS.createDirAll (dir / "fake")
+  let nice := dir / "fake" / "nice"
+  IO.FS.writeFile nice
+    "#!/bin/sh\necho 'con-leche: accepted 2 declarations (--verified)'\n\
+     echo 'con-ron: accepted 2 declarations (--verified)'\n"
+  IO.setAccessRights nice { user := { read := true, write := true, execution := true } }
+  let rejects := says 1 "x: rejected: bad proof"
+  discard <| standIn dir "con-leche" rejects
+  discard <| standIn dir "con-ron" rejects
+  IO.FS.writeFile (dir / "export.ndjson") "{\"meta\":{}}\n{\"thm\":{}}\n{\"thm\":{}}\n"
+  let probe := dir / "Probe.lean"
+  -- the probe's text, with `DIR` standing for the directory
+  let template := "import VersoBlueprint.Stats.RunReplay
+open Informal.Stats
+def main : IO Unit := do
+  let dir : System.FilePath := \"DIR\"
+  let text ← IO.FS.readFile (dir / \"export.ndjson\")
+  let prepared : Prepared :=
+    { declarations := #[`P.main], constants := 1, key? := some (ExportKey.of text.toUTF8) }
+  let checkers : Array (String × System.FilePath) :=
+    #[(\"con-leche\", dir / \"bin\" / \"con-leche\"), (\"con-ron\", dir / \"bin\" / \"con-ron\")]
+  let toolchain : Toolchain := { sysroot := dir, version := some \"4.35.0\", checkers }
+  let r ← checkExport { record? := some (dir / \"record.json\") } toolchain prepared
+    (dir / \"export.ndjson\") ((← IO.monoMsNow) + 60000)
+  let recorded ← (dir / \"record.json\").pathExists
+  IO.print ((if r.outcome == .rejected then \"rejected \" else \"other \") ++ toString recorded)
+"
+  IO.FS.writeFile probe (template.replace "DIR" dir.toString)
+  let path := (← IO.getEnv "PATH").getD ""
+  let out ← IO.Process.output {
+    cmd := (← IO.appPath).toString, args := #["--run", probe.toString]
+    env := #[("PATH", some s!"{dir / "fake"}:{path}")] }
+  IO.FS.removeDirAll dir
+  IO.println (repr (if out.exitCode == 0 then out.stdout else out.stderr))
 
 /-! ## The limits -/
 
