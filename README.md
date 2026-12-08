@@ -29,19 +29,47 @@ Lean 4.35 line; those commits are all contained in `v4.36.0`.
 - The dependency graph is laid out and drawn while the site is built, with
   [PILean](https://github.com/eric-vergo/PILean). It has node views, a node's
   neighbourhood, short Lean names as labels and a node's axioms by class.
-- Status marks: a node is shown as proved only after an independent kernel
-  checker has replayed the compiled modules and accepted them. Each mark says
-  what it was checked for.
+- Status marks: a node is shown as proved only when the kernel replay
+  described below accepted its Lean declarations. Each mark says what it was
+  checked for.
 - New pages: a work queue of nodes that are ready to formalize, a Project Stats
   page, and pages that compare a project's
   Comparator challenge with its solution.
 - A Blueprint site can be generated from compiled-code data alone.
 - Build tooling: resident build sessions (`vbp build --resident`) and
   reproducible output options.
+- The [project template](./project_template/README.md) depends on this fork at
+  a pinned commit, so a copy of it builds on its own, outside this repository.
+
+**What the kernel replay covers.** When a site is generated, the kernel replay
+checks each Lean declaration that a node of the site refers to (the
+declarations it links to and those of its Lean code blocks) and each theorem
+that a Comparator headline judges, together with every constant it depends on,
+in the project, in its dependencies and in Lean's own library. The two kernel
+checkers that ship with the Lean toolchain (Lean 4.35 and later), `con-leche`
+and `con-ron`, each check the whole export of these declarations, and the
+replay accepts only when both accept. A declaration that rests on an axiom
+outside Lean's standard three (`propext`, `Classical.choice`, `Quot.sound`;
+`sorryAx` among them), that is unsafe, or that is not in the module where the
+site places it, is not checked, and its node is not shown as proved. Constants
+that none of these declarations depends on are not checked, and the project is
+not rebuilt from its sources in a sandbox. An accepted export is recorded
+outside the project (in the user's cache directory, or in a file the user
+names), under the SHA-256 of the export and of each checker's program file,
+with the checkers' Lean version. A later build whose export is identical, byte
+for byte, and whose two checker programs are the same reuses that acceptance
+instead of running the checkers again, and its page says so. When a checker's
+program file cannot be read, no acceptance is reused or recorded, and both
+checkers run. [doc/MANUAL.md](./doc/MANUAL.md) ("Kernel replay") gives the
+details.
 
 The changes are written to be offered upstream: they are separate commits in
 upstream's style, with tests in the repository's Lean, harness and browser
 suites.
+
+**Licence:** the Apache License, Version 2.0 ([LICENSE](./LICENSE)), which the
+source files' headers name; [NOTICE](./NOTICE) says where that statement comes
+from and how the fork's own files are marked.
 
 **Projects that use this fork:**
 [IDEiL](https://github.com/eric-vergo/IDEIL),
