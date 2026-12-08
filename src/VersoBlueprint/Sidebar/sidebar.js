@@ -56,35 +56,68 @@
   const svgNamespace = "http://www.w3.org/2000/svg";
   const mathNamespace = "http://www.w3.org/1998/Math/MathML";
 
-  // Elements a title never gets: they run, load or embed something, or take input.
+  // Elements a title never gets: they run, load, embed or play something, take input, or make
+  // the parser read their content in another language.
   const excludedTags = new Set([
-    "script", "style", "iframe", "frame", "frameset", "object", "embed", "base", "link",
-    "meta", "template", "form", "foreignobject", "animate", "animatemotion",
-    "animatetransform", "set",
+    "script", "style", "iframe", "frame", "frameset", "object", "embed", "applet", "base",
+    "link", "meta", "template", "noscript", "form", "button", "input", "select", "textarea",
+    "option", "dialog", "audio", "video", "source", "track", "picture", "portal", "marquee",
+    "foreignobject", "annotation-xml", "animate", "animatemotion", "animatetransform", "set",
   ]);
 
-  // Whether a title's element may carry an attribute: never an event handler or a document of
-  // its own, and never a link to a script.
-  function allowedAttribute(name, value) {
+  // Attributes whose value is a URL.
+  const urlAttribute =
+    /(^|:)(href|src|srcset|action|formaction|data|ping|poster|background|cite|codebase|base)$/;
+
+  // A URL that stays in the site: a fragment of this document or a relative reference, with no
+  // scheme and no host of its own.
+  function staysInSite(value) {
+    const url = String(value).replace(/[\u0000-\u0020]/g, "");
+    return !url.startsWith("//") && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(url) &&
+      !url.startsWith("\\");
+  }
+
+  // The inline style of a typeset formula's picture: its vertical alignment and margins, with
+  // plain lengths only.
+  function formulaStyle(value) {
+    return String(value).split(";").every(function (declaration) {
+      if (declaration.trim() === "") return true;
+      const parts = declaration.split(":");
+      return parts.length === 2 &&
+        /^\s*(vertical-align|margin|margin-(left|right|top|bottom))\s*$/i.test(parts[0]) &&
+        /^[-+0-9.a-z %]*$/i.test(parts[1]);
+    });
+  }
+
+  // Whether an element of a title may carry an attribute: never an event handler, an inline
+  // style, or a document of its own. A link (`href`) may leave the site only for http, https or
+  // mailto; any other URL must stay in the site (`staysInSite`). In markup the generator wrote
+  // (`generated`), every URL must stay in the site, and only a formula's `svg` keeps its style.
+  function allowedAttribute(name, value, generated, element) {
     if (!/^[A-Za-z_][-A-Za-z0-9_.:]*$/.test(name)) return false;
     const lower = name.toLowerCase();
-    if (lower.startsWith("on") || lower === "srcdoc") return false;
-    if (/(^|:)(href|src|action|formaction)$/.test(lower)) {
-      const url = String(value).replace(/[\u0000- ]/g, "").toLowerCase();
-      if (url.startsWith("javascript:") || url.startsWith("vbscript:")) return false;
+    if (lower.startsWith("on") || lower === "srcdoc" || lower === "formaction") return false;
+    if (lower === "style") {
+      return generated && element === "svg" && formulaStyle(value);
+    }
+    if (urlAttribute.test(lower)) {
+      if (staysInSite(value)) return true;
+      if (generated || !/(^|:)href$/.test(lower)) return false;
+      return /^(https?:|mailto:)/i.test(String(value).replace(/[\u0000-\u0020]/g, ""));
     }
     return true;
   }
 
-  // Remove what `allowedAttribute` and `excludedTags` exclude from parsed markup.
+  // Remove what `allowedAttribute` and `excludedTags` exclude from markup the generator wrote.
   function scrub(root) {
     root.querySelectorAll("*").forEach(function (el) {
-      if (excludedTags.has(el.localName.toLowerCase())) {
+      const tag = el.localName.toLowerCase();
+      if (excludedTags.has(tag)) {
         el.remove();
         return;
       }
       Array.from(el.attributes).forEach(function (attr) {
-        if (!allowedAttribute(attr.name, attr.value)) el.removeAttribute(attr.name);
+        if (!allowedAttribute(attr.name, attr.value, true, tag)) el.removeAttribute(attr.name);
       });
     });
   }
@@ -106,12 +139,13 @@
       } else if (node && typeof node.tag === "string" &&
           /^[A-Za-z][-A-Za-z0-9]*$/.test(node.tag) &&
           !excludedTags.has(node.tag.toLowerCase())) {
-        const ns = node.tag === "svg" ? svgNamespace :
-          node.tag === "math" ? mathNamespace : namespace;
+        const ns = node.tag.toLowerCase() === "svg" ? svgNamespace :
+          node.tag.toLowerCase() === "math" ? mathNamespace : namespace;
         const el = ns ? document.createElementNS(ns, node.tag) : document.createElement(node.tag);
         (Array.isArray(node.attrs) ? node.attrs : []).forEach(function (pair) {
           if (!Array.isArray(pair) || typeof pair[0] !== "string" ||
-              typeof pair[1] !== "string" || !allowedAttribute(pair[0], pair[1])) return;
+              typeof pair[1] !== "string" ||
+              !allowedAttribute(pair[0], pair[1], false, node.tag.toLowerCase())) return;
           try {
             el.setAttribute(pair[0], pair[1]);
           } catch (_err) {

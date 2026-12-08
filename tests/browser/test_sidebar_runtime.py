@@ -780,7 +780,8 @@ class TestSidebarTree:
         titles = toc.locator(".bp_tree_title")
         expect(titles).to_have_count(2)
         assert titles.nth(0).evaluate("e => e.textContent") == text
-        assert titles.nth(0).evaluate("e => e.children.length") == 0
+        # the only elements in it are the line-break opportunities the sidebar adds after dots
+        assert titles.nth(0).evaluate("e => [...e.querySelectorAll('*')].every((c) => c.localName === 'wbr')")
         code = titles.nth(1).locator("code.hl.lean")
         expect(code).to_have_text("a < b")
         assert code.evaluate("e => e.hasAttribute('onclick')") is False
@@ -791,6 +792,107 @@ class TestSidebarTree:
         assert generated.evaluate("e => e.hasAttribute('onmouseover')") is False
         assert page.evaluate("window.bpTitleRan === undefined")
         assert_no_runtime_errors(errors)
+
+    def test_hostile_title_nodes_are_left_out(self, sidebar_server: str, page: Page):
+        # Thirteen titles built to make a title run, load or cover something: none of it reaches
+        # the page.
+        cases = [
+            [{"tag": "SCRIPT", "attrs": [], "children": ["window.bpTitleRan=1"]}],
+            [{"tag": "a", "attrs": [["HREF", "JaVaScRiPt:window.bpTitleRan=2"]], "children": ["a"]}],
+            [{"tag": "a", "attrs": [["href", "\u0001java\nscript:window.bpTitleRan=3"]], "children": ["b"]}],
+            [{"tag": "a", "attrs": [["href", "data:text/html,<script>parent.bpTitleRan=4</script>"]], "children": ["c"]}],
+            [{"tag": "svg", "attrs": [], "children": [
+                {"tag": "a", "attrs": [["xlink:href", "javascript:1"], ["XLINK:HREF", "javascript:1"]], "children": []},
+                {"tag": "script", "attrs": [], "children": ["window.bpTitleRan=5"]},
+                {"tag": "foreignObject", "attrs": [], "children": [{"tag": "iframe", "attrs": [], "children": []}]},
+                {"tag": "set", "attrs": [["attributeName", "onclick"], ["to", "window.bpTitleRan=6"]], "children": []},
+                {"tag": "animate", "attrs": [["attributeName", "href"], ["values", "javascript:1"]], "children": []},
+                {"tag": "use", "attrs": [["href", "data:image/svg+xml,<svg/>#x"]], "children": []},
+            ]}],
+            [{"tag": "button", "attrs": [["formaction", "javascript:1"], ["style", "position:fixed;inset:0"]], "children": []}],
+            [{"tag": "img", "attrs": [["src", "https://example.invalid/t.gif"], ["onerror ", "x"], ["on", "x"],
+                                       ["ONERROR", "window.bpTitleRan=7"]], "children": []}],
+            [{"tag": "math", "attrs": [], "children": [{"tag": "annotation-xml", "attrs": [["encoding", "text/html"]],
+              "children": [{"tag": "style", "attrs": [], "children": []},
+                           {"tag": "img", "attrs": [["src", "x"], ["onerror", "window.bpTitleRan=8"]], "children": []}]}]}],
+            [{"raw": "<b onclick=\"window.bpTitleRan=9\" style=\"position:fixed\">x</b><script>window.bpTitleRan=10</script>"
+                     "<a href=\"https://example.invalid/\">out</a><img src=\"https://example.invalid/r.gif\">",
+              "tag": "script"}],
+            [None, 3, [], {"tag": 5}, {"tag": "a b"}, {"tag": "a", "attrs": "x", "children": "kids <b>"}],
+            {"tag": "script"},
+            "str <img onerror=window.bpTitleRan=11>",
+            [{"tag": "a", "attrs": [["href", "vbscript:x"], ["src", " javascript:x"], ["action", "javascript:x"],
+                                     ["data", "javascript:x"], ["ping", "javascript:x"], ["srcdoc", "x"],
+                                     ["SrcDoc", "x"]], "children": ["d"]}],
+        ]
+        outline = {
+            "entries": [
+                {"title": title, "number": f"{i + 1}.", "href": f"Code-Panels/#h{i}", "page": "Code-Panels/",
+                 "children": []}
+                for i, title in enumerate(cases)
+            ]
+        }
+        body = "window.versoBlueprintSidebarOutline = " + json.dumps(outline) + ";"
+        page.route(
+            "**/blueprint-sidebar-outline.js",
+            lambda route: route.fulfill(status=200, content_type="text/javascript", body=body),
+        )
+        requests: list[str] = []
+        page.on("request", lambda request: requests.append(request.url))
+        errors = record_runtime_errors(page)
+        page.goto(sidebar_server + "/Reading-Aids/")
+        titles = page.locator("#toc .bp_tree_title")
+        expect(titles).to_have_count(len(cases))
+        found = titles.evaluate_all(
+            r"""titles => {
+                 const all = titles.flatMap((t) => [...t.querySelectorAll('*')]);
+                 const banned = ['script', 'iframe', 'foreignobject', 'set', 'animate', 'button',
+                                 'annotation-xml', 'style'];
+                 return {
+                   tags: all.map((e) => e.localName.toLowerCase()).filter((t) => banned.includes(t)),
+                   handlers: all.flatMap((e) => [...e.attributes].map((a) => a.name))
+                     .filter((n) => n.toLowerCase().startsWith('on') || n.toLowerCase() === 'srcdoc'
+                       || n.toLowerCase() === 'style' || n.toLowerCase() === 'formaction'),
+                   urls: all.flatMap((e) => [...e.attributes])
+                     .filter((a) => /(^|:)(href|src|action|data|ping)$/i.test(a.name))
+                     .map((a) => a.value)
+                     .filter((v) => /^\s*[a-z][a-z0-9+.-]*:/i.test(v.replace(/[\u0000-\u0020]/g, ''))),
+                 };
+               }"""
+        )
+        assert found == {"tags": [], "handlers": [], "urls": []}, found
+        assert titles.nth(11).evaluate("e => e.textContent") == cases[11]
+        page.wait_for_timeout(300)
+        assert page.evaluate("window.bpTitleRan === undefined")
+        assert not [url for url in requests if "example.invalid" in url], requests
+        assert_no_runtime_errors(errors)
+
+    def test_formula_markup_keeps_only_its_own_style_and_references(self, sidebar_server: str, page: Page):
+        # A typeset formula keeps the vertical alignment of its picture and its glyph references;
+        # anything else of that kind is dropped from generated markup.
+        raw = (
+            '<span class="bp_math"><svg xmlns="http://www.w3.org/2000/svg" '
+            'xmlns:xlink="http://www.w3.org/1999/xlink" style="vertical-align:-0.13em;margin:0 -0.05em">'
+            '<defs><path id="bpt-g" d="M0 0L1 1Z"/></defs><use xlink:href="#bpt-g"/>'
+            '<use xlink:href="https://example.invalid/x.svg#g"/></svg>'
+            '<svg style="background:url(https://example.invalid/b.png)"></svg></span>'
+        )
+        outline = {"entries": [{"title": ["Formula ", {"raw": raw}], "number": "1.", "href": "Code-Panels/#f",
+                                "page": "Code-Panels/", "children": []}]}
+        body = "window.versoBlueprintSidebarOutline = " + json.dumps(outline) + ";"
+        page.route(
+            "**/blueprint-sidebar-outline.js",
+            lambda route: route.fulfill(status=200, content_type="text/javascript", body=body),
+        )
+        page.goto(sidebar_server + "/Reading-Aids/")
+        svgs = page.locator("#toc .bp_tree_title .bp_math svg")
+        expect(svgs).to_have_count(2)
+        assert svgs.nth(0).get_attribute("style") == "vertical-align:-0.13em;margin:0 -0.05em"
+        assert svgs.nth(1).get_attribute("style") is None
+        refs = svgs.nth(0).locator("use").evaluate_all(
+            "uses => uses.map((u) => u.getAttribute('xlink:href') || u.getAttribute('href'))"
+        )
+        assert refs == ["#bpt-g", None], refs
 
     def test_stored_state_that_is_not_an_object_is_replaced(self, sidebar_server: str, page: Page):
         page.goto(sidebar_server + "/Code-Panels/")

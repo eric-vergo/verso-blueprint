@@ -1862,8 +1862,13 @@ that belongs to one page). A title is stored as its nodes, not as rendered
 HTML: text as text, elements with their tags and attributes, and the markup of
 a formula typeset while the site was built as markup. The sidebar builds each
 title node by node, so text is always inserted as text whatever characters it
-holds; no element of a title gets an event handler, a link to a script or an
-embedded document, and no script, style or frame element is created. Pages load it asynchronously, so no other script
+holds; no element of a title gets an event handler, an inline style or an
+embedded document, a link leaves the site only for `http`, `https` or `mailto`,
+any other URL must stay in the site, and no element that runs, loads, embeds or
+plays something or takes input is created. In a formula's markup every URL
+must stay in the site (its glyphs are referenced within the page), and only the
+formula's `svg` keeps its inline style, limited to its vertical alignment and
+margins. Pages load it asynchronously, so no other script
 waits for it; until the tree is built, Verso's list is kept out of sight rather
 than seen turning into the tree (it shows after a few seconds should the script
 never finish, and at once when the outline cannot be loaded, with the current
