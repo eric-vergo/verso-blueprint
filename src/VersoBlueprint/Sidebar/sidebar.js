@@ -1,4 +1,9 @@
 /*
+ * Released under Apache 2.0 license as described in the file LICENSE.
+ * Authors: Eric Vergo, Claude (Anthropic)
+ */
+
+/*
  * Blueprint sidebar: adds "Blueprint Home", separators, the configured
  * external links and a light/dark switch to Verso's table of contents, shows
  * the document's outline as a tree, and keeps the page header (site title and

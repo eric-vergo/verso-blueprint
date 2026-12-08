@@ -1,3 +1,8 @@
+/*
+ * Released under Apache 2.0 license as described in the file LICENSE.
+ * Authors: Eric Vergo, Claude (Anthropic)
+ */
+
 /* Animations and the switch that turns them off.
 
    While motion is off (the root element's data-motion is "reduce", or the

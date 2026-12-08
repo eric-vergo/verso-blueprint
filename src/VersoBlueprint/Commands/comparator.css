@@ -1,3 +1,8 @@
+/*
+ * Released under Apache 2.0 license as described in the file LICENSE.
+ * Authors: Eric Vergo, Claude (Anthropic)
+ */
+
 /* The Comparator pages (`Informal.Commands.Comparator`): the list of challenges and each
    challenge's page. The verdict bands are the Project Stats page's (`stats.css`). */
 .bp_comparator_page,
