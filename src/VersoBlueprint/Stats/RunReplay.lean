@@ -38,9 +38,10 @@ file to an empty environment. Its answer is read from its exit status first and 
 (`parseAnswer`): an acceptance needs status 0, its line `accepted N declarations` and `N` at
 least the count of declarations the generator finds in the file (`exportCensus`: its declaration
 records, one for the quotient package, none for the axioms the checkers have built in), which
-must also be exactly the file the worker wrote and end with a complete line; both checkers
-accept an empty or cut-off file with status 0. The replay accepts only when both checkers accept
-(`combineRuns`); a run stopped at a limit is reported as such, never as accepted.
+must also be exactly the file the worker wrote (its size and its SHA-256, `ExportKey`) and end
+with a complete line; both checkers accept an empty or cut-off file with status 0. The replay
+accepts only when both checkers accept (`combineRuns`) and the file is unchanged after they ran;
+a run stopped at a limit is reported as such, never as accepted.
 
 ## The worker
 
@@ -96,10 +97,14 @@ accepted something, and a project must not be able to bring such a statement wit
 named by the environment variable is where that variable says; the environment is the user's.
 The key is the SHA-256 of the export's contents (`ExportKey`) and of its count of declaration
 records, together with both checkers (each program's name, the SHA-256 of its file and its Lean
-version). The export is written and hashed on every run, from the environment in memory, so an
-accepted key stands for exactly the constants that were checked, by exactly those programs. Two
-generators that write the record at once can lose an entry, which only means a second check:
-the record is read again and merged just before it is replaced.
+version). The export is written on every run, from the environment in memory, and its key is
+computed from the file the checkers are given, which must be the file the worker wrote; an
+acceptance is recorded only when the file is unchanged after both checkers ran. So an accepted key
+stands for exactly the constants that were checked, by exactly those programs. When a checker's
+file cannot be read, the checker is not identified, and the record is neither read nor written
+(`recordKey?`): both checkers run. Two generators that write the record at once can lose an
+entry, which only means a second check: the record is read again and merged just before it is
+replaced.
 
 ## Finding the checkers
 
@@ -652,9 +657,8 @@ private structure Sink where
   limit? : Option Nat
   deadline : Nat
 
-private def Sink.flush (sink : Sink) : IO Unit := do
-  let piece ← sink.buffer.modifyGet fun b => (b, ByteArray.emptyWithCapacity 0)
-  if piece.isEmpty then return
+/-- Write the piece `piece` to the file and hash it. -/
+private def Sink.emit (sink : Sink) (piece : ByteArray) : IO Unit := do
   sink.handle.write piece
   sink.digests.modify (·.push (Task.spawn fun _ => Sha256.digest piece))
   let bytes ← sink.bytes.modifyGet fun n => (n + piece.size, n + piece.size)
@@ -665,23 +669,49 @@ private def Sink.flush (sink : Sink) : IO Unit := do
     sink.stopped.set (some .timedOut)
     throw (IO.userError "the export went over the time limit")
 
+/-- Write the whole pieces of `pieceSize` bytes that the buffer holds; with `all`, also the
+shorter rest, which is then the last piece of the export. -/
+private def Sink.flush (sink : Sink) (all : Bool := false) : IO Unit := do
+  let buffer ← sink.buffer.modifyGet fun b => (b, ByteArray.emptyWithCapacity 0)
+  let mut start := 0
+  while start + pieceSize ≤ buffer.size do
+    sink.emit (buffer.extract start (start + pieceSize))
+    start := start + pieceSize
+  let rest := buffer.extract start buffer.size
+  if !all then sink.buffer.set rest
+  else if !rest.isEmpty then sink.emit rest
+
 private def Sink.put (sink : Sink) (bytes : ByteArray) : IO Unit := do
   let size ← sink.buffer.modifyGet fun b => let b := b ++ bytes; (b.size, b)
   if size ≥ pieceSize then sink.flush
 
-/-- What names an export by its contents: its length and the SHA-256 of the SHA-256 digests of
-its pieces (of `pieceSize` bytes, cut at the end of the line that fills one), in hexadecimal. -/
+/-- What names an export by its contents: its length, and the SHA-256, in hexadecimal, of the
+SHA-256 digests of its consecutive pieces of `pieceSize` bytes (the last one shorter) followed by
+its length in decimal. It depends on the bytes alone (`ExportKey.of`): the worker computes it as
+it writes the export, and the generator again from the file the checkers are given
+(`readExport`). -/
 structure ExportKey where
   bytes : Nat
   hash : String
 deriving Repr, Inhabited, DecidableEq, ToJson, FromJson
 
+/-- The key of an export of `bytes` bytes whose pieces have the SHA-256 digests `digests`. -/
+private def keyOf (digests : Array ByteArray) (bytes : Nat) : ExportKey :=
+  let all := digests.foldl (· ++ ·) (ByteArray.emptyWithCapacity (32 * digests.size))
+  { bytes, hash := Sha256.hex (all ++ (toString bytes).toUTF8) }
+
+/-- The key of an export whose contents are `data`. -/
+def ExportKey.of (data : ByteArray) : ExportKey := Id.run do
+  let mut digests := #[]
+  let mut start := 0
+  while start < data.size do
+    let stop := min data.size (start + pieceSize)
+    digests := digests.push (Sha256.digest (data.extract start stop))
+    start := stop
+  return keyOf digests data.size
+
 private def Sink.key (sink : Sink) : IO ExportKey := do
-  let mut all := ByteArray.emptyWithCapacity 0
-  for digest in ← sink.digests.get do
-    all := all ++ digest.get
-  let bytes ← sink.bytes.get
-  return { bytes, hash := Sha256.hex (all ++ (toString bytes).toUTF8) }
+  return keyOf ((← sink.digests.get).map (·.get)) (← sink.bytes.get)
 
 /-- Write `roots` and every constant they depend on to `file`, in the export format of the Lean
 toolchain, with its exporter. Gives the constants written and the export's key, or why the
@@ -718,7 +748,7 @@ private def writeExport (env : Environment) (roots : Array Name) (file : FilePat
   let before ← IO.setStdout stream
   let written ← try
       let (_, state) ← StateT.run (ReaderT.run action { env }) state
-      sink.flush
+      sink.flush (all := true)
       discard <| IO.setStdout before
       pure (some state.visitedConstants.toArray)
     catch e =>
@@ -1039,23 +1069,48 @@ def CensusParts.census (p : CensusParts) : ExportCensus :=
 def censusOf (bytes : ByteArray) : ExportCensus :=
   ({} : CensusParts).add bytes |>.census
 
-/-- `ExportCensus` of the file `file`, read in pieces (a line is never cut: a piece is cut after a
-newline). -/
-def exportCensus (file : FilePath) : IO ExportCensus := do
+/-- The next `pieceSize` bytes of `handle`, fewer only at its end. -/
+private def readPiece (handle : IO.FS.Handle) : IO ByteArray := do
+  let mut piece := ByteArray.emptyWithCapacity 0
+  repeat
+    if piece.size ≥ pieceSize then break
+    let chunk ← handle.read (pieceSize - piece.size).toUSize
+    if chunk.isEmpty then break
+    piece := piece ++ chunk
+  return piece
+
+/-- How many pieces of an export are hashed at once while it is read. -/
+private def piecesInFlight : Nat := 8
+
+/-- `ExportCensus` and `ExportKey` of the file `file`, from one reading of it: in pieces of
+`pieceSize` bytes, which are hashed in parallel, while its lines are counted (a line is never cut:
+what follows the last newline of a piece is counted with the next). -/
+def readExport (file : FilePath) : IO (ExportCensus × ExportKey) := do
   let handle ← IO.FS.Handle.mk file .read
   let mut parts : CensusParts := {}
   let mut carry := ByteArray.emptyWithCapacity 0
+  let mut digests : Array (Task ByteArray) := #[]
+  let mut bytes := 0
   repeat
-    let chunk ← handle.read (4 * 1024 * 1024)
-    if chunk.isEmpty then break
-    let data := carry ++ chunk
+    let piece ← readPiece handle
+    if piece.isEmpty then break
+    bytes := bytes + piece.size
+    -- at most `piecesInFlight` pieces are held for hashing at once
+    if piecesInFlight ≤ digests.size then
+      discard <| IO.wait digests[digests.size - piecesInFlight]!
+    digests := digests.push (Task.spawn fun _ => Sha256.digest piece)
+    let data := carry ++ piece
     -- count the complete lines; keep the rest for the next piece
     let mut cut := data.size
     while cut > 0 && data.get! (cut - 1) != 10 do cut := cut - 1
     parts := parts.add (data.extract 0 cut)
     carry := data.extract cut data.size
   parts := parts.add carry
-  return parts.census
+  return (parts.census, keyOf (digests.map (·.get)) bytes)
+
+/-- `ExportCensus` of the file `file` (`readExport`). -/
+def exportCensus (file : FilePath) : IO ExportCensus :=
+  (·.1) <$> readExport file
 
 /-! ## The replay -/
 
@@ -1232,20 +1287,35 @@ def prepareExport (loaded : LoadedModules) (projectDirs : Array FilePath)
     constants := constants.size, origins := originsOf loaded projectDirs constants
     key? := some key }
 
-/-- The identity of a checker program in the record's key: its name, the SHA-256 of its file
-and its Lean version. -/
-def checkerIdentity (name : String) (program : FilePath) (version : Option String) :
-    IO (String × Option String) := do
-  let sha? ← try some <$> (Sha256.hex <$> IO.FS.readBinFile program) catch _ => pure none
-  return (s!"{name} {sha?.getD "?"} {version.getD "?"}", sha?)
+/-- The SHA-256 of the checker program `program`'s file, in hexadecimal; `none` when the file
+cannot be read. -/
+def checkerDigest (program : FilePath) : IO (Option String) :=
+  try some <$> (Sha256.hex <$> IO.FS.readBinFile program) catch _ => pure none
+
+/-- The key under which the record keeps an acceptance of the export `key`, of `records`
+declaration records, by the checkers `checkers` (each by its name and the SHA-256 of its program
+file) of the Lean version `version`. `none` when a checker's digest is missing: a checker whose
+file could not be read is not identified, so an acceptance by it is neither looked up in the
+record nor added to it. -/
+def recordKey? (checkers : Array (String × Option String)) (version : Option String)
+    (key : ExportKey) (records : Nat) : Option String := do
+  let ids ← checkers.mapM fun (name, sha?) => sha?.map (s!"{name} {·} {version.getD "?"}")
+  return Sha256.hexOfString
+    s!"export 3\n{"\n".intercalate ids.toList}\n{key.bytes}\n{key.hash}\n{records}"
 
 /-- The second half of a replay: have both checkers of `toolchain` check the export `file` that
 `prepared` describes, one after the other, unless the record has it as accepted by both, and give
-the replay's result. Before a checker runs, the file must be the one the worker wrote (its size)
-and end with a complete line; its declaration records are counted (`exportCensus`) for the
-checkers' counts to be held to. -/
-def checkExport (config : ReplayConfig) (toolchain : Toolchain) (prepared : Prepared)
-    (file : FilePath) (deadline : Nat) : IO Replay.Result := do
+the replay's result. `digests` holds the SHA-256 of each checker's program file, in the order of
+`toolchain.checkers` (`checkerDigest`).
+
+Before a checker runs, the file must be the one the worker wrote (its key: its size and its
+SHA-256, `readExport`) and end with a complete line; its declaration records are counted for the
+checkers' counts to be held to. The record is used only when every checker's digest is known
+(`recordKey?`), with the key of the file as the generator read it. After both checkers accept,
+the file is read again: an acceptance needs it to be unchanged. -/
+def checkExportWith (config : ReplayConfig) (toolchain : Toolchain)
+    (digests : Array (Option String)) (prepared : Prepared) (file : FilePath) (deadline : Nat) :
+    IO Replay.Result := do
   let say (line : String) : IO Unit := do
     if config.progress then IO.eprintln s!"Kernel replay: {line}"
   let version := toolchain.version
@@ -1268,30 +1338,30 @@ def checkExport (config : ReplayConfig) (toolchain : Toolchain) (prepared : Prep
       return ← finish { base with outcome := .timedOut, limitSeconds := some config.limitSeconds }
     | _, _ =>
       return ← finish { base with message := prepared.message <|> some "no export was written" }
-  let census ← try exportCensus file catch e =>
+  let (census, read) ← try readExport file catch e =>
     return ← finish { base with message := some s!"the export could not be read: {e}" }
-  if census.bytes != key.bytes || !census.endsWithNewline then
+  if read != key || !census.endsWithNewline then
+    let contents := if census.bytes == key.bytes && read.hash != key.hash then
+      ", with other contents" else ""
     return ← finish { base with message := some s!"the export file is not the one that was \
-      written ({census.bytes} bytes, {key.bytes} written{if census.endsWithNewline then "" else
-        ", and its last line is not complete"})" }
+      written ({census.bytes} bytes, {key.bytes} written{contents}{if census.endsWithNewline
+        then "" else ", and its last line is not complete"})" }
   -- both checkers accept an export without a declaration with status 0: that is no acceptance
   if census.records == 0 then
     return ← finish { base with message := some "the export holds no declaration record" }
   let base := { base with records := census.records }
-  let mut ids := #[]
-  let mut shas := #[]
-  for (name, program) in toolchain.checkers do
-    let (id, sha?) ← checkerIdentity name program version
-    ids := ids.push id
-    shas := shas.push sha?
-  let recordKey := Sha256.hexOfString
-    s!"export 2\n{"\n".intercalate ids.toList}\n{key.bytes}\n{key.hash}\n{census.records}"
-  let recorded ← readRecord config.record?
-  if recorded.contains recordKey then
-    say s!"an identical export ({mebibytes key.bytes} MiB) was accepted by both checkers before"
-    let checkers := (toolchain.checkers.zip shas).map fun ((name, _), sha256) =>
-      ({ name, version, sha256, answer := .accepted } : Replay.CheckerRun)
-    return ← finish { base with outcome := .accepted, recorded := true, checkers }
+  let shas := toolchain.checkers.mapIdx fun i _ => digests[i]?.join
+  let recordAs? := recordKey? ((toolchain.checkers.map (·.1)).zip shas) version read
+    census.records
+  if let some recordKey := recordAs? then
+    if (← readRecord config.record?).contains recordKey then
+      say s!"an identical export ({mebibytes key.bytes} MiB) was accepted by both checkers before"
+      let checkers := (toolchain.checkers.zip shas).map fun ((name, _), sha256) =>
+        ({ name, version, sha256, answer := .accepted } : Replay.CheckerRun)
+      return ← finish { base with outcome := .accepted, recorded := true, checkers }
+  else
+    say "a checker's program file could not be read, so the record of accepted exports is \
+      not used"
   let mut runs : Array Replay.CheckerRun := #[]
   for ((name, program), sha256) in toolchain.checkers.zip shas do
     say s!"checking {counted prepared.constants "constant"} ({mebibytes key.bytes} MiB, \
@@ -1318,8 +1388,21 @@ def checkExport (config : ReplayConfig) (toolchain : Toolchain) (prepared : Prep
     | .timedOut => { result with limitSeconds := some config.limitSeconds }
     | .overMemory => { result with memoryLimit := config.memoryLimit? }
     | _ => result
-  if outcome == .accepted then addToRecord config.record? recordKey
+  if outcome == .accepted then
+    -- the acceptance is of the file the checkers were given: it must not have changed since
+    let after? ← try some <$> (·.2) <$> readExport file catch _ => pure none
+    if after? != some read then
+      return ← finish { base with checkers := runs
+                                  message := some "the export file changed while it was checked" }
+    if let some recordKey := recordAs? then addToRecord config.record? recordKey
   finish result
+
+/-- `checkExportWith` with the digests of the checkers' program files as they are now
+(`checkerDigest`). -/
+def checkExport (config : ReplayConfig) (toolchain : Toolchain) (prepared : Prepared)
+    (file : FilePath) (deadline : Nat) : IO Replay.Result := do
+  let digests ← toolchain.checkers.mapM fun (_, program) => checkerDigest program
+  checkExportWith config toolchain digests prepared file deadline
 
 /-- How a worker process ended (`runWorker`). -/
 inductive WorkerEnd where

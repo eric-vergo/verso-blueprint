@@ -3162,7 +3162,10 @@ kernel replay of what the declaration concerned depends on:
   file from the one the worker wrote, so the file must also be exactly the one
   the worker wrote (its size) and end with a complete line, and hold at least
   one declaration: both checkers accept an empty, metadata-only or cut-off file
-  with status 0. Status
+  with status 0. The generator reads the file before the checkers run and
+  requires its SHA-256 key (below) to be the one the worker computed while
+  writing it, and reads it again after both accepted: a file that changed in
+  between gives no acceptance. Status
   1 is a rejection only with the checker's words of rejection (`invalid: …`
   from `con-leche`, `rejected: …` from `con-ron`); status 1 with an uncaught
   exception is an error. Status 2 is a decline. Status 3 (in `con-ron`'s
@@ -3247,13 +3250,17 @@ kernel replay of what the declaration concerned depends on:
   project that uses a broad part of Mathlib has tens of thousands of constants
   to export and check and an export of several hundred megabytes.
 - **Not twice**: the key of an export both checkers accepted is recorded: the
-  SHA-256 of the export's contents and its count of declarations (as above), with
+  SHA-256 of the export's contents (of the SHA-256 of each 4 MiB piece of the
+  file, in order, and its length) and its count of declarations (as above), with
   both checkers, each by its name, the SHA-256 of its program file and its Lean
-  version. A later build writes the export again, and when its key is recorded
-  the checkers are not run; the page then says that an identical export was
+  version. A later build writes the export again, the generator computes its
+  key from the file the checkers would read, and when that key is recorded the
+  checkers are not run; the page then says that an identical export was
   accepted in an earlier run. Any change to a constant that a declaration
   depends on changes the export, and any change to either checker's file
-  changes the key. The record is the file `VERSO_BLUEPRINT_KERNEL_REPLAY_RECORD`
+  changes the key. When either checker's program file cannot be read, the
+  checker is not identified: the record is then neither read nor written, and
+  both checkers run. The record is the file `VERSO_BLUEPRINT_KERNEL_REPLAY_RECORD`
   names (empty for no record), or else `verso-blueprint/kernel-replay-checkers.json` in
   the user's cache directory (`~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or
   `~/.cache` elsewhere, `%LOCALAPPDATA%` on Windows; a file of its own, so that
