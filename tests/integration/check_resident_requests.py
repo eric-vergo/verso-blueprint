@@ -33,21 +33,21 @@ def main := blueprintMain
 
 
 def check(project: Path, request: str, *, fail: bool = False,
-          switch: bool = False, local: bool = False) -> None:
-    package = project / "trial" if local else project
+          switch: bool = False, local_config: str | None = None) -> None:
+    package = project / "trial" if local_config else project
     package.mkdir(exist_ok=True)
     for season in ("spring", "autumn"):
         (package / season).mkdir(exist_ok=True)
         (package / season / "Chapter.lean").write_text(f'def season := "{season}"\n')
-    if local:
+    if local_config:
         (project / "lakefile.toml").write_text(
             'name = "Root"\n[[require]]\nname = "Trial"\npath = "trial"\n')
         # An extensionless path leaves the choice of language to Lake.
         (project / "lake-manifest.json").write_text(
             '{"version":"1.3.0","name":"Root","packagesDir":".lake/packages",'
             '"packages":[{"name":"Trial","type":"path","dir":"trial","inherited":false,'
-            '"configFile":"settings"}]}')
-    lakefile = package / ("settings.toml" if local else "lakefile.toml")
+            f'"configFile":"{local_config}"}}]}}')
+    lakefile = package / ("settings.toml" if local_config else "lakefile.toml")
     formula = project / "formula"
     generator = project / "Main.lean"
     generator.write_text(GENERATOR)
@@ -123,7 +123,8 @@ def check(project: Path, request: str, *, fail: bool = False,
 
     if switch:
         session("spring", create)
-        session("autumn", delete)
+        # A sibling change requests a restart even for an explicit TOML path.
+        session("spring" if local_config == "settings.toml" else "autumn", delete)
         session("spring")
     else:
         session("spring", edit)
@@ -137,8 +138,9 @@ def main() -> None:
         local = project / "local"
         local.mkdir()
         (local / "lean-toolchain").write_bytes((ROOT / "lean-toolchain").read_bytes())
-        check(local, "build", switch=True, local=True)
-        check(local, "build --full", switch=True, local=True)
+        for config in ("settings", "settings.toml"):
+            check(local, "build", switch=True, local_config=config)
+            check(local, "build --full", switch=True, local_config=config)
         check(project, "build --full", switch=True)
         check(project, "build", switch=True)
         check(project, "build")
