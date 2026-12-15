@@ -12,6 +12,7 @@ import Lake.Load.Workspace
 import VersoBlueprint
 import VersoBlueprint.PreviewManifest
 import VersoBlueprint.Resident
+import VersoBlueprint.StaticMath
 import VersoBlueprint.VbpComparator
 
 /-!
@@ -338,6 +339,8 @@ structure Session where
   recentChapters : Array Name := #[]
   /-- Chapters substituted since the last load. -/
   rebuilt : Lean.NameMap Rebuilt := {}
+  /-- Configuration of the workspace, retained even when loading the generator fails. -/
+  workspaceConfig : Array (FilePath × Option UInt64) := #[]
 
 /--
 How many chapter environments a session keeps. Each holds an import of the chapter's whole
@@ -354,12 +357,15 @@ def Session.keepChapterEnv (s : Session) (module : Name) (setup : ModuleSetup)
   let envs := dropped.foldl (init := s.chapterEnvs) fun envs name => envs.erase name
   return { s with chapterEnvs := envs.insert module (setup, snapshot), recentChapters := recent }
 
+private def scanConfig (ws : Lake.Workspace) : IO (Array (FilePath × Option UInt64)) :=
+  (configFiles ws).mapM fun file => return (file, ← fileHash? file)
+
 /-- The sources now, over the closure of the generator's imports. -/
 def scan (ws : Lake.Workspace) (generatorFile : FilePath) (imports : Array Name) : IO Sources := do
   let some generatorHash ← fileHash? generatorFile
     | throw <| IO.userError s!"cannot read {generatorFile}"
   let modules ← scanModules ws imports
-  let config ← (configFiles ws).mapM fun file => return (file, ← fileHash? file)
+  let config ← scanConfig ws
   return { generatorHash, modules, config }
 
 /-- Lake builds the generator's imports and the Comparator challenges (after their layout was
@@ -430,6 +436,13 @@ structure Outcome where
 
 /-- Serve one build request. -/
 def build (s : Session) (full : Bool) : IO (Session × Outcome) := do
+  -- A full build reloads the generator, but Lake still uses the same workspace.
+  let config := if s.workspaceConfig.isEmpty then
+      s.loaded?.map (·.sources.config) |>.getD #[]
+    else s.workspaceConfig
+  for (file, expected) in config do
+    if (← fileHash? file) != expected then
+      return (s, { code := 3, mode := "restart", restart? := some s!"{file} changed" })
   let lakePath (s : Session) : IO (Session × Outcome) := do
     let s ← load s
     let some loaded := s.loaded? | return (s, { code := 1, mode := "full" })
@@ -502,6 +515,9 @@ partial def run (ws : Lake.Workspace) (generatorFile : FilePath) (generatorArgs 
       catch err => do
         IO.eprintln s!"vbp resident: {err}"
         pure ({ s with loaded? := none }, { code := 1, mode := "full" })
+      finally
+        -- Keep both successful and failed layouts only for the current request.
+        Informal.StaticMath.layoutCache.set {}
     if let some why := outcome.restart? then
       IO.println s!"vbp resident: restart ({why})"
       stdout.flush
@@ -519,6 +535,7 @@ partial def run (ws : Lake.Workspace) (generatorFile : FilePath) (generatorArgs 
       | .ok .quit => return 0
       | .ok request => serve s request
     next
-  serve { ws, generatorFile, generatorArgs } (.build false)
+  let workspaceConfig ← scanConfig ws
+  serve { ws, generatorFile, generatorArgs, workspaceConfig } (.build false)
 
 end VersoBlueprint.Vbp.Resident
