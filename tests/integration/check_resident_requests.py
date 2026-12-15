@@ -2,6 +2,7 @@
 # Authors: Eric Vergo, GPT-6.3 Astra (OpenAI)
 """Run with lake env python3 tests/integration/check_resident_requests.py after lake build vbp."""
 
+from collections.abc import Callable
 from pathlib import Path
 import subprocess
 import tempfile
@@ -31,15 +32,31 @@ def main := blueprintMain
 '''
 
 
-def check(project: Path, request: str, *, fail: bool = False) -> None:
-    lakefile = project / "lakefile.toml"
+def check(project: Path, request: str, *, fail: bool = False,
+          switch: bool = False, local: bool = False) -> None:
+    package = project / "trial" if local else project
+    package.mkdir(exist_ok=True)
+    for season in ("spring", "autumn"):
+        (package / season).mkdir(exist_ok=True)
+        (package / season / "Chapter.lean").write_text(f'def season := "{season}"\n')
+    if local:
+        (project / "lakefile.toml").write_text(
+            'name = "Root"\n[[require]]\nname = "Trial"\npath = "trial"\n')
+        # An extensionless path leaves the choice of language to Lake.
+        (project / "lake-manifest.json").write_text(
+            '{"version":"1.3.0","name":"Root","packagesDir":".lake/packages",'
+            '"packages":[{"name":"Trial","type":"path","dir":"trial","inherited":false,'
+            '"configFile":"settings"}]}')
+    lakefile = package / ("settings.toml" if local else "lakefile.toml")
     formula = project / "formula"
     generator = project / "Main.lean"
     generator.write_text(GENERATOR)
     formula.write_text("x_0")
     lakefile.write_text('name = "Trial"\n[[lean_lib]]\nname = "Chapter"\nsrcDir = "spring"\n')
 
-    def session(reopen: bool) -> None:
+    lean = lakefile.with_suffix(".lean")
+
+    def session(season: str, change: Callable[[], Path] | None = None) -> None:
         with subprocess.Popen(
             [VBP, "build", "--resident"], cwd=project, text=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -65,9 +82,8 @@ def check(project: Path, request: str, *, fail: bool = False) -> None:
             timeout.start()
             try:
                 done = "vbp resident: done exit="
-                season = "autumn" if reopen else "spring"
                 expect(done + "0 mode=full", f"season={season} initial=0", "entries=2")
-                if reopen:
+                if change is None:
                     send("quit")
                     assert proc.wait(timeout=30) == 0
                     return
@@ -83,26 +99,48 @@ def check(project: Path, request: str, *, fail: bool = False) -> None:
                     send("build --full")
                     expect(done + "1 mode=full")
                     generator.write_text(GENERATOR)
-                lakefile.write_text(lakefile.read_text().replace("spring", "autumn"))
+                changed = change()
                 send(request)
-                expect("vbp resident: restart (", "lakefile.toml changed")
+                expect("vbp resident: restart (", f"{changed.name} changed")
                 assert proc.wait(timeout=30) == 3
             finally:
                 timeout.cancel()
                 if proc.poll() is None:
                     proc.kill()
 
-    session(False)
-    session(True)
+    def edit() -> Path:
+        lakefile.write_text(lakefile.read_text().replace("spring", "autumn"))
+        return lakefile
+
+    def create() -> Path:
+        lean.write_text('import Lake\nopen Lake DSL\npackage Trial\nlean_lib Chapter where\n'
+                        '  srcDir := "autumn"\n')
+        return lean
+
+    def delete() -> Path:
+        lean.unlink()
+        return lean
+
+    if switch:
+        session("spring", create)
+        session("autumn", delete)
+        session("spring")
+    else:
+        session("spring", edit)
+        session("autumn")
 
 
 def main() -> None:
     with tempfile.TemporaryDirectory() as folder:
         project = Path(folder)
         (project / "lean-toolchain").write_bytes((ROOT / "lean-toolchain").read_bytes())
-        for season in ("spring", "autumn"):
-            (project / season).mkdir()
-            (project / season / "Chapter.lean").write_text(f'def season := "{season}"\n')
+        local = project / "local"
+        local.mkdir()
+        (local / "lean-toolchain").write_bytes((ROOT / "lean-toolchain").read_bytes())
+        check(local, "build", switch=True, local=True)
+        check(local, "build --full", switch=True, local=True)
+        check(project, "build --full", switch=True)
+        check(project, "build", switch=True)
         check(project, "build")
         check(project, "build --full")
         check(project, "build", fail=True)

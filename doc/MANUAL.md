@@ -4057,10 +4057,13 @@ generators that call `blueprintMain` or `blueprintMainWithPreviewData` need no
 change). The output is byte-identical to a `vbp build` of the same sources.
 Anything else (a Lean module, the root, the generator file, a changed import)
 goes through Lake, as `vbp build` does, and the session loads the result. A
-change of `lakefile.*`, `lake-manifest.json`, `lean-toolchain` or
-`.lake/package-overrides.json` ends the session with
-`vbp resident: restart (<file> changed)` and exit code 3. Start a new
-session even if the request was `build --full` or the preceding build failed.
+change to the workspace manifest, `lean-toolchain`, the package overrides
+or a local package configuration ends the session with
+`vbp resident: restart (<file> changed)` and exit code 3. For each local TOML
+configuration the session also watches the corresponding Lean file, even
+when absent. For example, if you add `lakefile.lean` beside `lakefile.toml`,
+Lake selects the Lean file by default on reopening. Start a new session
+even if the request was `build --full` or the preceding build failed.
 
 The session does not rewrite the `.olean` of a chapter it elaborated
 in-process; the next Lake build (in the session or a plain `vbp build`)

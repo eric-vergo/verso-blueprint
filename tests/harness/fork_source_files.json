@@ -118,6 +118,7 @@
     "tests/browser/test_style_switcher_layout.py",
     "tests/harness/test_license.py",
     "tests/harness/test_project_template_pin.py",
+    "tests/integration/check_resident_requests.py",
     "tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/Motion.lean",
     "tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/ReadingAids.lean",
     "tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/SideBySideRuns.lean",

@@ -114,11 +114,16 @@ where
 /-- The configuration files whose change ends the session. -/
 def configFiles (ws : Lake.Workspace) : Array FilePath := Id.run do
   let root := ws.root.dir
-  let mut files : Array FilePath := #[root / "lean-toolchain", root / "lake-manifest.json",
-    root / ".lake" / "package-overrides.json"]
+  let mut files : Array FilePath := #[root / "lean-toolchain", ws.manifestFile,
+    ws.packageOverridesFile]
   for pkg in ws.packages do
     if isWorkspaceSource pkg.dir then
-      files := files.push (pkg.dir / pkg.configFile)
+      let file := pkg.dir / pkg.relConfigFile
+      files := files.push file
+      -- Lake tries Lean before TOML for extensionless configuration paths. The loaded
+      -- package retains only the selected path, even for a local path dependency.
+      if file.extension == some "toml" then
+        files := files.push (file.withExtension "lean")
   return files
 
 /-- The module of the generator's `%doc X`, if any. -/
