@@ -8,6 +8,7 @@ import VersoBlueprint.Vbp
 import VersoBlueprint.VbpResident
 import VersoBlueprint.CodeSite.Main
 import Lake.CLI.Actions
+import Lake.DSL -- shake: keep (registers commands for Lean configuration files)
 import Lake.Load.Workspace
 
 open Lean

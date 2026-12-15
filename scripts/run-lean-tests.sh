@@ -17,6 +17,7 @@ python3 tests/integration/check_source_schema.py
 python3 tests/integration/check_lean_run_external_markup.py
 python3 tests/integration/check_embedded_asset_cache.py
 python3 tests/integration/check_vbp_failure_protocol.py
+./scripts/lean-low-priority lake env python3 tests/integration/check_resident_requests.py
 
 # A copy of the project template built alone in an empty directory, with the dependency it
 # declares: Lake fetches the pinned packages, so this runs on a local machine and not in CI

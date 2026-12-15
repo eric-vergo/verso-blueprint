@@ -4032,7 +4032,7 @@ input, one per line:
 
 - `build`: rebuild what changed since the last build;
 - `build --full`: let Lake build the generator's imports and load them again,
-  whatever changed;
+  provided the workspace configuration is unchanged;
 - `prepare <chapter>` (a module name or source path): elaborate that chapter
   now, so that its first rebuild does not pay for importing its imports;
 - `quit`, or the end of the input: end the session.
@@ -4057,14 +4057,20 @@ generators that call `blueprintMain` or `blueprintMainWithPreviewData` need no
 change). The output is byte-identical to a `vbp build` of the same sources.
 Anything else (a Lean module, the root, the generator file, a changed import)
 goes through Lake, as `vbp build` does, and the session loads the result. A
-change of `lakefile.*`, `lake-manifest.json`, `lean-toolchain` or
-`.lake/package-overrides.json` ends the session with
-`vbp resident: restart (<file> changed)` and exit code 3: start a new one.
+change to the workspace manifest, `lean-toolchain`, the package overrides
+or a local package configuration ends the session with
+`vbp resident: restart (<file> changed)` and exit code 3. For each local TOML
+configuration the session also watches the corresponding Lean file, even
+when absent. For example, if you add `lakefile.lean` beside `lakefile.toml`,
+Lake selects the Lean file by default on reopening. Start a new session
+even if the request was `build --full` or the preceding build failed.
 
 The session does not rewrite the `.olean` of a chapter it elaborated
 in-process; the next Lake build (in the session or a plain `vbp build`)
 rebuilds it as usual. A session holds the project's environment and up to two
 chapter environments in memory: on a Mathlib-based project, several GB.
+The session reuses formula layouts within each request. It discards the layouts
+and failed layout results at the end of the request, including after an error.
 Native code comes from the `vbp` executable itself, which links
 VersoBlueprint and its dependencies; other precompiled libraries named by
 Lake's setup for the generator are loaded as `lake lean` loads them.
