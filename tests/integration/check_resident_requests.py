@@ -4,6 +4,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
+import json
 import subprocess
 import tempfile
 from threading import Timer
@@ -131,7 +132,98 @@ def check(project: Path, request: str, *, fail: bool = False,
         session("autumn")
 
 
+def check_sources(project: Path) -> None:
+    """Challenge modules are built separately from the generator's imports."""
+    project.mkdir()
+    (project / "lean-toolchain").write_bytes((ROOT / "lean-toolchain").read_bytes())
+    (project / "lakefile.toml").write_text(
+        'name = "Trial"\n[[lean_lib]]\nname = "Chapter"\n'
+        '[[lean_lib]]\nname = "Comparator"\nglobs = ["Comparator.+"]\n')
+    (project / "Main.lean").write_text(
+        'import Chapter\nimport Comparator.Proof.Solution\n'
+        'def blueprintMain (_ : List String) : IO UInt32 := do\n'
+        '  IO.println s!"season={season}"\n  return 0\ndef main := blueprintMain\n')
+    declaration = project / "Chapter.lean"
+    declaration.write_text('def season := "spring"\n')
+
+    def add(name: str) -> Path:
+        folder = project / "Comparator" / name
+        folder.mkdir(parents=True)
+        (folder / "Challenge.lean").write_text(f"theorem {name}.result : True := by sorry\n")
+        (folder / "Solution.lean").write_text(f"theorem {name}.result : True := by trivial\n")
+        (folder / "comparator.json").write_text(json.dumps({
+            "challenge_module": f"Comparator.{name}.Challenge",
+            "solution_module": f"Comparator.{name}.Solution",
+            "theorem_names": [f"{name}.result"],
+            "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"],
+        }))
+        return folder
+
+    proof = add("Proof")
+    challenge = proof / "Challenge.lean"
+    compiled = project / ".lake/build/lib/lean/Comparator/Proof/Challenge.olean"
+    with subprocess.Popen(
+        [VBP, "build", "--resident", "--no-kernel-replay"], cwd=project, text=True,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    ) as proc:
+        def request(mode: str, season: str | None = "spring", *, initial: bool = False) -> None:
+            if not initial:
+                proc.stdin.write("build\n")
+                proc.stdin.flush()
+            output = ""
+            code = int(season is None)
+            for line in proc.stdout:
+                output += line
+                if line.startswith("vbp resident: done "):
+                    if line.startswith(f"vbp resident: done exit={code} mode={mode} "):
+                        if season is None and "season=" not in output:
+                            return
+                        if season is not None and f"season={season}\n" in output:
+                            return
+                    break
+            raise AssertionError(f"Expected {mode} with season {season}\n{output}")
+
+        timeout = Timer(120, proc.kill)
+        timeout.start()
+        try:
+            request("full", initial=True)
+            before = compiled.read_bytes()
+            (project / "notes.txt").write_text("unrelated")
+            request("unchanged")
+            challenge.write_text("theorem Proof.result : True ∧ True := by sorry\n")
+            request("full")
+            if compiled.read_bytes() == before:
+                raise AssertionError("Challenge artifact was not refreshed")
+            request("unchanged")
+            for file in (challenge, proof / "comparator.json", proof / "Solution.lean", declaration):
+                text = file.read_text()
+                file.unlink()
+                request("full", None)
+                file.write_text(text)
+                request("full")
+            extra = add("Extra")
+            request("full")
+            extra.rename(project / "retired")
+            # Keep the config out of the project when removing a challenge.
+            (project / "retired/comparator.json").unlink()
+            request("full")
+            config = proof / "comparator.json"
+            config.write_text(config.read_text() + "\n")
+            request("full")
+            declaration.write_text('def season := "autumn"\n')
+            request("full", "autumn")
+            request("unchanged", "autumn")
+            proc.stdin.write("quit\n")
+            proc.stdin.flush()
+            if proc.wait(timeout=30) != 0:
+                raise AssertionError("Resident session failed to quit")
+        finally:
+            timeout.cancel()
+
+
 def main() -> None:
+    with tempfile.TemporaryDirectory() as folder:
+        check_sources(Path(folder) / "sources")
     with tempfile.TemporaryDirectory() as folder:
         project = Path(folder)
         (project / "lean-toolchain").write_bytes((ROOT / "lean-toolchain").read_bytes())

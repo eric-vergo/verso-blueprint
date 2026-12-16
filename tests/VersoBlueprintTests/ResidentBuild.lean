@@ -126,7 +126,7 @@ private def chapters : NameSet := chaptersOf (closure 1 2) #[`Root] `Root
   -- the same modules, but `A` now imports another dependency
   let reordered := sources #[mod `Lib #[] 3, mod `A #[`Lib, `Other] 5, mod `B #[`Lib] 2, mod `Root #[`A, `B] 9]
   plan base reordered chapters == .lake "the imports of A changed" &&
-    plan base (sources (closure 1 2) (generatorHash := 2)) chapters == .lake "the generator file changed" &&
+    plan base (sources (closure 1 2) (generatorHash := 2)) chapters == .lake "the generator or its Comparator inputs changed" &&
     plan base (sources (closure 1 2) (config := #[("lakefile.lean", some 8)])) chapters ==
       .restart "lakefile.lean"
 
