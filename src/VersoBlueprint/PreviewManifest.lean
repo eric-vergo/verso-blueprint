@@ -3254,7 +3254,8 @@ def blueprintMainWithPreviewData
   let accepted ← IO.mkRef (compiled?.bind (·.1))
   let model ← match compiled? with
     | some _ => pure model
-    | none => model.refreshStats (kernelReplay := kernelReplay || replayFlag)
+    | none =>
+      model.refreshStats (kernelReplay := kernelReplay || replayFlag)
         (accepted := fun replay => accepted.set (some replay))
   let model := withReproducibleReplay reproducibility options model
   sayReplayBuildSources model
