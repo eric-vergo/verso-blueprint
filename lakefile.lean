@@ -11,7 +11,7 @@ require subverso from git "https://github.com/eric-vergo/subverso"@"81e03c895050
 require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.120"
 require lean_vir from git "https://github.com/ejgallego/lean-vir"@"64497b98aaa39378bc581f2f1e87c4412e2d4154"
 -- Typesets blueprint math when the site is built (`VersoBlueprint.StaticMath`).
-require leantex from git "https://github.com/eric-vergo/LeAnTeX"@"145f7d123b6a8cf8913364494fdf186ff20b5b97"
+require leantex from git "https://github.com/eric-vergo/LeAnTeX"@"dc3e47008bddeac29c3dcaf9d9ecf6baccf9189f"
 
 -- Lays out and draws the dependency graph when the site is built (`VersoBlueprint.GraphLayout`).
 require pilean from git "https://github.com/eric-vergo/PILean"@"542cdfd77e179c7352d870ae6a2712d3622d5f86"
