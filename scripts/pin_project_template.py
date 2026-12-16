@@ -1,5 +1,5 @@
 # Released under Apache 2.0 license as described in the file LICENSE.
-# Authors: Eric Vergo, Claude (Anthropic)
+# Authors: Eric Vergo, Claude (Anthropic), GPT-6.3 Astra (OpenAI)
 
 """Move the project template's pin of this package to a commit, and check the pin rule.
 
@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -51,22 +52,32 @@ PINNED_PATHS = (
 PREFIX = "[pin-project-template]"
 COMMIT = re.compile(r"[0-9a-f]{40}")
 REQUIRE = re.compile(
-    r'^(?P<head>require\s+VersoBlueprint\s+from\s+git\s+"[^"]+"\s*@\s*")(?P<rev>[^"]+)(?P<tail>"\s*)$',
+    r'^(?P<head>require\s+VersoBlueprint\s+from\s+git\s+"(?P<url>[^"]+)"\s*@\s*")(?P<rev>[^"]+)(?P<tail>"\s*)$',
     re.MULTILINE,
 )
 
 
+def git_env() -> dict[str, str]:
+    """Read local Git objects without lazy downloads, replacement refs or inherited Git overrides."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1", GIT_ALLOW_PROTOCOL="",
+               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    return env
+
+
 def git(*args: str, root: Path = PACKAGE_ROOT) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *args], cwd=root, text=True, capture_output=True)
+    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+                           *args], cwd=root, text=True, capture_output=True, env=git_env())
 
 
 def pinned_commit(template: Path = TEMPLATE_ROOT) -> str:
     """The commit the template's lakefile pins this package at."""
     text = (template / "lakefile.lean").read_text(encoding="utf-8")
-    match = REQUIRE.search(text)
-    if match is None or not COMMIT.fullmatch(match.group("rev")):
+    matches = list(REQUIRE.finditer(text))
+    references = re.findall(r"^\s*require\s+VersoBlueprint\b", text, re.MULTILINE)
+    if len(matches) != 1 or len(references) != 1 or not COMMIT.fullmatch(matches[0]["rev"]):
         raise SystemExit(f"{PREFIX} the template's lakefile does not pin VersoBlueprint at a commit")
-    return match.group("rev")
+    return matches[0]["rev"]
 
 
 def check_pin(pin: str, head: str = "HEAD", root: Path = PACKAGE_ROOT) -> list[str]:
@@ -88,40 +99,115 @@ def check_pin(pin: str, head: str = "HEAD", root: Path = PACKAGE_ROOT) -> list[s
     return problems
 
 
-def move_pin(commit: str, template: Path = TEMPLATE_ROOT, root: Path = PACKAGE_ROOT) -> None:
-    """Pin the template at `commit`: its lakefile, and its manifest's entries for this package
-    and for the packages the root manifest pins at `commit`."""
-    lakefile = template / "lakefile.lean"
-    text = lakefile.read_text(encoding="utf-8")
-    if REQUIRE.search(text) is None:
-        raise SystemExit(f"{PREFIX} the template's lakefile does not require VersoBlueprint from Git")
-    lakefile.write_text(
-        REQUIRE.sub(lambda m: m.group("head") + commit + m.group("tail"), text, count=1),
-        encoding="utf-8",
-    )
+def entries(text: str, project: str) -> dict[str, dict]:
+    """Read the supported Lake lock format and require unique portable Git package names."""
+    def unique(pairs: list[tuple]) -> dict:
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise SystemExit(f"{PREFIX} duplicate manifest field")
+        return result
+
+    try:
+        data = json.loads(text, object_pairs_hook=unique)
+    except ValueError as exc:
+        raise SystemExit(f"{PREFIX} invalid manifest: {exc}") from exc
+    keys = {"version", "lakeDir", "packagesDir", "name", "packages", "fixedToolchain"}
+    if not isinstance(data, dict) or set(data) != keys or any(data.get(k) != v for k, v in {
+        "version": "1.3.0", "lakeDir": ".lake", "packagesDir": ".lake/packages", "name": project,
+    }.items()) or not isinstance(data.get("packages"), list) or data.get("fixedToolchain") is not False:
+        raise SystemExit(f"{PREFIX} unsupported {project} manifest format or layout")
+    result = {}
+    names = set()
+    for entry in data["packages"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            raise SystemExit(f"{PREFIX} malformed package")
+        name = entry["name"]
+        folder = name.removeprefix("«").removesuffix("»")
+        if (name not in (folder, f"«{folder}»") or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", folder)
+                or folder.casefold() in names):
+            raise SystemExit(f"{PREFIX} invalid or duplicate package {name!r}")
+        names.add(folder.casefold())
+        if (set(entry) != {"url", "type", "subDir", "scope", "rev", "name", "manifestFile",
+                           "inputRev", "inherited", "configFile"}
+                or entry["type"] != "git" or entry["subDir"] is not None or entry["scope"] != ""
+                or entry["manifestFile"] != "lake-manifest.json"
+                or entry["configFile"] not in ("lakefile.lean", "lakefile.toml")
+                or not isinstance(entry["inherited"], bool)
+                or not all(isinstance(entry[k], str) and entry[k] for k in ("rev", "url", "inputRev"))
+                or not COMMIT.fullmatch(entry["rev"])
+                or not re.fullmatch(r"https://[\w.-]+/[\w.-]+/[\w.-]+", entry["url"])):
+            raise SystemExit(f"{PREFIX} unsupported Git package {name!r}")
+        result[name] = entry
+    return result
+
+
+def expected_entries(commit: str, template: Path, root: Path) -> dict[str, dict]:
+    """Derive the template lock from the exact generator commit and the direct requirement."""
+    old = pinned_commit(template)
+    match = REQUIRE.search((template / "lakefile.lean").read_text(encoding="utf-8"))
+    manifest = entries((template / "lake-manifest.json").read_text(encoding="utf-8"), "ProjectTemplate")
+    blueprint = manifest.get("VersoBlueprint", {})
+    if (not COMMIT.fullmatch(commit) or match is None or blueprint.get("url") != match["url"]
+            or blueprint.get("rev") != old or blueprint.get("inputRev") != old
+            or blueprint.get("configFile") != "lakefile.lean" or blueprint.get("inherited") is not False):
+        raise SystemExit(f"{PREFIX} inconsistent template pin")
     shown = git("show", f"{commit}:lake-manifest.json", root=root)
     if shown.returncode != 0:
         raise SystemExit(f"{PREFIX} no root manifest at {commit}: {shown.stderr.strip()}")
-    root_entries = {entry["name"]: entry for entry in json.loads(shown.stdout)["packages"]}
-    manifest_path = template / "lake-manifest.json"
-    text = manifest_path.read_text(encoding="utf-8")
-    # the file keeps Lake's layout: each changed value is replaced in place
-    replacements = []
-    for entry in json.loads(text)["packages"]:
-        wanted = (
-            {"rev": commit, "inputRev": commit}
-            if entry["name"] == "VersoBlueprint"
-            else {key: root_entries[entry["name"]][key] for key in ("url", "rev", "inputRev")
-                  if entry["name"] in root_entries and key in root_entries[entry["name"]]}
-        )
-        for key, value in wanted.items():
-            if entry.get(key) != value:
-                replacements.append((f'"{key}": {json.dumps(entry.get(key))}', f'"{key}": {json.dumps(value)}'))
-    for old, new in replacements:
-        if text.count(old) != 1:
-            raise SystemExit(f"{PREFIX} cannot place {new} in the manifest: {old} occurs {text.count(old)} times")
-        text = text.replace(old, new)
-    manifest_path.write_text(text, encoding="utf-8")
+    deps = entries(shown.stdout, "VersoBlueprint")
+    if "VersoBlueprint" in deps or set(manifest) != set(deps) | {"VersoBlueprint"}:
+        raise SystemExit(f"{PREFIX} template package set differs from generator dependencies plus VersoBlueprint")
+    expected = {name: dict(entry, inherited=True) for name, entry in deps.items()}
+    expected["VersoBlueprint"] = dict(blueprint, rev=commit, inputRev=commit)
+    return expected
+
+
+def verify_lock(template: Path, root: Path) -> None:
+    """Require the locked transitive inputs and toolchain of the pinned generator."""
+    pin = pinned_commit(template)
+    expected = expected_entries(pin, template, root)
+    actual = entries((template / "lake-manifest.json").read_text(encoding="utf-8"), "ProjectTemplate")
+    if actual != expected:
+        raise SystemExit(f"{PREFIX} inconsistent packages: {[k for k in actual if actual[k] != expected[k]]}")
+    verify_toolchain(pin, template, root)
+
+
+def verify_toolchain(pin: str, template: Path, root: Path) -> None:
+    """Require the generator and template to select the same Lean toolchain."""
+    toolchain = git("show", f"{pin}:lean-toolchain", root=root)
+    if toolchain.returncode or toolchain.stdout != (template / "lean-toolchain").read_text(encoding="utf-8"):
+        raise SystemExit(f"{PREFIX} template toolchain differs from generator")
+
+
+def move_pin(commit: str, template: Path = TEMPLATE_ROOT, root: Path = PACKAGE_ROOT) -> None:
+    """Validate both files and all replacements before changing either file."""
+    if any((template / name).is_symlink() for name in ("lakefile.lean", "lake-manifest.json")):
+        raise SystemExit(f"{PREFIX} refusing to update linked template files")
+    expected = expected_entries(commit, template, root)
+    verify_toolchain(commit, template, root)
+    problems = check_pin(commit, root=root)
+    if problems:
+        raise SystemExit(f"{PREFIX} {'; '.join(problems)}")
+    lakefile = template / "lakefile.lean"
+    source = lakefile.read_text(encoding="utf-8")
+    manifest = template / "lake-manifest.json"
+    text = manifest.read_text(encoding="utf-8")
+    replacements = {}
+    for name, entry in entries(text, "ProjectTemplate").items():
+        for key in ("url", "rev", "inputRev"):
+            value = expected[name][key]
+            if entry[key] != value:
+                old = f'"{key}": {json.dumps(entry[key])}'
+                if text.count(old) != 1:
+                    raise SystemExit(f"{PREFIX} cannot uniquely replace {old}")
+                replacements[old] = f'"{key}": {json.dumps(value)}'
+    if replacements:
+        text = re.sub("|".join(map(re.escape, replacements)), lambda m: replacements[m[0]], text)
+    if entries(text, "ProjectTemplate") != expected:
+        raise SystemExit(f"{PREFIX} template has incompatible dependency metadata")
+    lakefile.write_text(REQUIRE.sub(lambda m: m["head"] + commit + m["tail"], source), encoding="utf-8")
+    manifest.write_text(text, encoding="utf-8")
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -135,6 +221,8 @@ def main() -> int:
     problems = check_pin(pinned_commit())
     for problem in problems:
         print(f"{PREFIX} {problem}", file=sys.stderr)
+    if not problems:
+        verify_lock(TEMPLATE_ROOT, PACKAGE_ROOT)
     return 1 if problems else 0
 
 
