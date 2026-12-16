@@ -140,7 +140,16 @@ def check_sources(project: Path) -> None:
         'name = "Trial"\n[[lean_lib]]\nname = "Chapter"\n'
         '[[lean_lib]]\nname = "Alternate"\nroots = ["Comparator"]\n'
         'globs = ["Comparator.+"]\nsrcDir = "Alt"\n'
-        '[[lean_lib]]\nname = "Comparator"\nglobs = ["Comparator.+"]\nsrcDir = "./"\n')
+        '[[lean_lib]]\nname = "Helper"\nsrcDir = ".lake/.."\n'
+        '[[require]]\nname = "Vendor"\npath = ".lake/packages/Vendor"\n'
+        '[[lean_lib]]\nname = "Comparator"\nglobs = ["Comparator.+"]\nsrcDir = ".lake/.."\n')
+    vendor = project / ".lake/packages/Vendor"
+    vendor.mkdir(parents=True)
+    (vendor / "lakefile.toml").write_text('name = "Vendor"\n[[lean_lib]]\nname = "Vendor"\n')
+    dependency = vendor / "Vendor.lean"
+    dependency.write_text("def vendorValue := 1\n")
+    helper = project / "Helper.lean"
+    helper.write_text("import Vendor\ndef helperValue := vendorValue\n")
     (project / "Main.lean").write_text(
         'import Chapter\nimport Comparator.Proof.Solution\n'
         'def blueprintMain (_ : List String) : IO UInt32 := do\n'
@@ -163,6 +172,7 @@ def check_sources(project: Path) -> None:
 
     proof = add("Proof")
     challenge = proof / "Challenge.lean"
+    challenge.write_text("import Helper\n" + challenge.read_text())
     compiled = project / ".lake/build/lib/lean/Comparator/Proof/Challenge.olean"
     with subprocess.Popen(
         [VBP, "build", "--resident", "--no-kernel-replay"], cwd=project, text=True,
@@ -181,7 +191,7 @@ def check_sources(project: Path) -> None:
                     if line.startswith(f"vbp resident: done exit={code} mode={mode} "):
                         if season is None and "season=" not in output and diagnostic in output:
                             return
-                        if season is not None and f"season={season}\n" in output:
+                        if season is not None and f"season={season}\n" in output and diagnostic in output:
                             return
                     break
             raise AssertionError(f"Expected {mode} with season {season}\n{output}")
@@ -190,6 +200,20 @@ def check_sources(project: Path) -> None:
         timeout.start()
         try:
             request("full", initial=True)
+            # Both local source roots pass through .lake. Only the dependency stays there.
+            dependency.write_text("def vendorValue := 2\n")
+            request("unchanged")
+            helper.write_text("import Vendor\ndef helperValue := vendorValue + 1\n")
+            request("full")
+            text = helper.read_text()
+            helper.unlink()
+            # A failed challenge is reported separately from generator success.
+            request("full", diagnostic="Comparator.Proof.Challenge did not build")
+            helper.write_text(text)
+            request("full")
+            solution = proof / "Solution.lean"
+            solution.write_text(solution.read_text() + "-- edited\n")
+            request("full")
             before = compiled.read_bytes()
             (project / "notes.txt").write_text("unrelated")
             request("unchanged")
@@ -255,7 +279,7 @@ def check_sources(project: Path) -> None:
     for name in ("Challenge.lean", "Solution.lean"):
         (alternate / name).write_bytes((proof / name).read_bytes())
     config = project / "lakefile.toml"
-    config.write_text(config.read_text().replace('srcDir = "./"', 'srcDir = "Alt"'))
+    config.write_text(config.read_text().removesuffix('srcDir = ".lake/.."\n') + 'srcDir = "Alt"\n')
     result = subprocess.run(
         [VBP, "build", "--resident", "--no-kernel-replay"], input="quit\n", cwd=project,
         text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, check=True,

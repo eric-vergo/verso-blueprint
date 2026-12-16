@@ -106,7 +106,12 @@ where
     modify fun (seen, out) => (seen.insert name, out)
     let some mod := ws.findModule? name | return
     let file := mod.leanFile
-    unless isWorkspaceSource file do return
+    -- Leave Lake's dependency packages at the import boundary. A workspace library's
+    -- srcDir can pass through .lake on its way back to a local source.
+    unless isWorkspaceSource mod.pkg.dir do return
+    unless isWorkspaceSource file do
+      let resolved ← try IO.FS.realPath file catch _ => return
+      unless isWorkspaceSource resolved do return
     let some hash ← fileHash? file | return
     let header ← readHeader file
     let imports := header.imports.map (·.module)
