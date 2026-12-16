@@ -78,14 +78,8 @@ def findBuiltModule? (path : System.SearchPath) (module : Name) :
     if ← trace.pathExists then return some (trace.withExtension "olean")
   return none
 
-/-- Lake's hash of the source text that the compiled module `olean` (with its `.server` and
-`.private` parts) was compiled from, by the build record Lake writes beside it
-(`<module>.trace`): the record's outputs must be these compiled files (by Lake's hash of their
-bytes, beside the record or in Lake's artifact cache), and its input of `sourceFile` (relative to
-the project root) is the hash. A record that is missing, unreadable, or describes other files says
-nothing: the error says why. -/
-def recordedSourceHash (olean : System.FilePath) (sourceFile : String)
-    (what : String := "the compiled challenge") : IO (Except String String) := do
+private def checkedInputs (olean : System.FilePath) (what : String) :
+    IO (Except String (Array (String × String) × Array String)) := do
   let trace := olean.withExtension "trace"
   let some json ← (try some <$> (IO.ofExcept (Json.parse (← IO.FS.readFile trace)))
       catch _ => pure none)
@@ -122,12 +116,50 @@ def recordedSourceHash (olean : System.FilePath) (sourceFile : String)
     unless lakeBytesHash bytes == h do
       return .error s!"Lake's build record of {what} describes other compiled files \
         than {file.fileName.getD "?"}"
+  return .ok (tracePairs (json.getObjValD "inputs"), outputs)
+
+/-- Lake's hash of the source text that the compiled module `olean` (with its `.server` and
+`.private` parts) was compiled from, by the build record Lake writes beside it
+(`<module>.trace`): the record's outputs must be these compiled files (by Lake's hash of their
+bytes, beside the record or in Lake's artifact cache), and its input of `sourceFile` (relative to
+the project root) is the hash. A record that is missing, unreadable, or describes other files says
+nothing: the error says why. -/
+def recordedSourceHash (olean : System.FilePath) (sourceFile : String)
+    (what : String := "the compiled challenge") : IO (Except String String) := do
+  let pairs ← match ← checkedInputs olean what with
+    | .ok (pairs, _) => pure pairs
+    | .error why => return .error why
   let suffix := "/" ++ sourceFile
-  let inputs := (tracePairs (json.getObjValD "inputs")).filter fun (path, _) =>
+  let inputs := pairs.filter fun (path, _) =>
     path == sourceFile || path.endsWith suffix
   let some (_, recorded) := inputs[0]?
     | return .error s!"Lake's build record of {what} does not name its source {sourceFile}"
   return .ok recorded
+
+/-- Whether a comparison page shows the source file Lake recorded for this compiled module.
+A copied project with an old absolute path needs a fresh record. Equal text at another path
+does not establish which file the page should show. -/
+def comparisonProvenance (root olean : System.FilePath) (file text : String) :
+    IO Provenance := do
+  let .ok (inputs, outputs) ← checkedInputs olean "the compiled comparison module"
+    | return .unknown s!"No matching build record for {file}"
+  unless outputs.any (fun output => (output.splitOn ".").drop 1 == ["olean"]) do
+    return .unknown s!"Missing compiled output for {file}"
+  let candidates := inputs.filter fun (path, _) => path == file || path.endsWith ("/" ++ file)
+  let #[(path, expected)] := candidates
+    | return .unknown s!"Missing or ambiguous source record for {file}"
+  let recorded := System.FilePath.mk path
+  let rel := if path.startsWith "./" then (path.drop 2).copy else path
+  if (path.splitOn "/").contains ".." || (!recorded.isAbsolute && rel != file) then
+    return .unknown s!"The build record names a different source for {file}"
+  try
+    let wanted := (← IO.FS.realPath root) / file
+    let source := root / recorded
+    unless (← IO.FS.realPath source) == wanted && (← IO.FS.realPath (root / file)) == wanted do
+      return .unknown s!"The build record names a different source for {file}"
+    if (← IO.FS.readFile wanted) != text || lakeTextHash text != expected then return .differs
+    return .same
+  catch _ => return .unknown s!"Cannot verify the source file {file}"
 
 /-- Whether Lake's build record beside the compiled module `olean` is one Lake writes when it takes
 the compiled files from its artifact cache (`"synthetic": true`): such a record names no input,

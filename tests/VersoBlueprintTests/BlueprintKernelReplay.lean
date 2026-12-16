@@ -6,6 +6,7 @@ Authors: Eric Vergo, Claude (Anthropic)
 import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprint.Stats.Comparator
 import VersoBlueprint.PreviewManifest
+import VersoBlueprint.CodeSite.Main
 import VersoBlueprint.ReplayView
 import VersoBlueprintTests.ComparatorFixtures.Match.Solution
 import VersoBlueprintTests.ComparatorFixtures.Forged.Solution
@@ -1802,8 +1803,16 @@ info: [("CmpMatch.double_eq", true, [], "proved"),
   let base ← config (dir / "record.json")
   let judge (scenario : String) (theorems : Array Name) : CoreM _ := do
     let (root, challenge) ← challengeRoot dir scenario theorems
+    let accepted ← IO.mkRef (none : Option AcceptedReplay)
     let stats ← ({} : ProjectStats).withKernelReplayAt root #[] (config? := some base)
-      (challenges? := some #[challenge])
+      (challenges? := some #[challenge]) (accepted := fun r => accepted.set (some r))
+    match ← accepted.get with
+    | some replay =>
+      unless scenario == "Match" && some replay.result == stats.replay &&
+          replay.challenges == stats.challenges && replay.key.bytes > 0 &&
+          replay.key.hash.length == 64 && !replay.result.recorded do
+        throwError "unexpected publication replay"
+    | none => unless scenario == "Forged" do throwError "missing publication replay"
     let some h := stats.challenges[0]? | throwError "no headline"
     return h.theorems.toList.map fun t =>
       (t.name.toString, t.conditionsMet, t.axioms.toList.map (·.toString),
@@ -1813,5 +1822,229 @@ info: [("CmpMatch.double_eq", true, [], "proved"),
   IO.FS.removeDirAll dir
   IO.println (repr honest)
   IO.println (repr forged)
+
+-- A synthetic accepted comparison exercises the renderer and consumer together. The replay
+-- fixture above exercises the handoff from the actual checkers.
+private def publication (root packageDir : System.FilePath) : IO Unit := do
+  let build := Sha256.hexOfString "publication"
+  let key := ExportKey.of "export".toUTF8
+  let checkers := Replay.checkerNames.map fun name =>
+    ({ name, version := some "test", sha256 := some (Sha256.hexOfString name),
+       answer := .accepted, declarations := some 1 } : Replay.CheckerRun)
+  let result : Replay.Result := {
+    outcome := .accepted, declarations := #[`Example.simpleResult], version := some "test",
+    checkers, records := 1, constants := 1 }
+  let h : Headline := {
+    name := "Example", challengeModule := `Comparator.Example.Challenge
+    solutionModule := `Comparator.Example.Solution
+    permittedAxioms := some #[``propext, ``Quot.sound, ``Classical.choice]
+    theorems := #[{ name := `Example.simpleResult, solution := .same, sorryFree := some true
+                    axiomsPermitted := some true, conditionsMet := true }] }
+  let cfg := Json.mkObj [
+    ("challenge_module", toJson h.challengeModule), ("solution_module", toJson h.solutionModule),
+    ("theorem_names", toJson (h.theorems.map (·.name))),
+    ("permitted_axioms", toJson h.permittedAxioms)]
+  let data : ChallengePageData := {
+    name := h.name, challengeModule := h.challengeModule, solutionModule := h.solutionModule
+    challenge := { path := "Comparator/Example/Challenge.lean"
+                   text := "theorem Example.simpleResult : True := by sorry" }
+    solution := { path := "Comparator/Example/Solution.lean"
+                  text := "theorem Example.simpleResult : True := by trivial" }
+    config := { path := "Comparator/Example/comparator.json", text := cfg.compress } }
+  let project := root / "project"
+  IO.FS.createDirAll (project / "Comparator" / h.name)
+  for file in #[data.challenge, data.solution, data.config] do
+    IO.FS.writeFile (project / file.path) file.text
+  let (request, _) := ComparatorLayout.checkConfig data.config.path h.name data.config.text
+  let inputs ← comparisonInputs project #[request]
+  -- An ordinary edit between comparison and the highlighter's read invalidates the inputs.
+  for file in #[data.challenge, data.solution, data.config] do
+    IO.FS.writeFile (project / file.path) (file.text ++ " ")
+    if (← comparisonInputs project #[request]) == inputs then
+      throw <| IO.userError s!"missed change to {file.path}"
+    IO.FS.writeFile (project / file.path) file.text
+  let sections : Array SiteSection := #[
+    { title := statsPageTitle, depth := 1, link := { path := #[statsPageFolder], htmlId := default } },
+    { title := h.name, depth := 2, link := { path := #["Comparator", h.name], htmlId := default } }]
+  let stats : ProjectStats := { challenges := #[h], replay := some result.forReproducible }
+  let accepted : AcceptedReplay := { key, result, inputs, challenges := #[h] }
+  let view : StatsPageView := {
+    stats, challengeHrefs := #[(h.name, "Comparator/Example/#Example")]
+    evidenceBuild := some build }
+  -- Two requests can have the same statement and different hover metadata.
+  registerChallengeCode h.challengeModule (.text "old")
+  discard <| challengePages stats root
+  unless (← challengeCodeRef.get).isEmpty do throw <| IO.userError "stale challenge highlights"
+  registerChallengeCode h.challengeModule (.text "fresh")
+  unless (← challengeCodeRef.get).size == 1 do throw <| IO.userError "missing new highlights"
+  discard <| challengePages {} root
+  unless (← challengeCodeRef.get).isEmpty do throw <| IO.userError "empty request kept highlights"
+  let dir := root / "Comparator" / h.name
+  IO.FS.createDirAll dir
+  IO.FS.createDirAll (root / statsPageFolder)
+  let headline := (statsPageHtml view).render
+  let marker (id : String) (file : ComparatorFile) :=
+    s!"<section id=\"{id}\" data-bp-source-sha256=\"{Sha256.hexOfString file.text}\"></section>"
+  let target := (challengeBandHtml view h false false).render ++
+    marker challengeFileId data.challenge ++ marker solutionFileId data.solution ++
+    marker "comparator-config" data.config
+  let index := root / "Comparator" / "index.html"
+  IO.FS.writeFile index (comparatorIndexHtml view).render
+  IO.FS.writeFile (root / statsPageFolder / "index.html") headline
+  IO.FS.writeFile (dir / "index.html") target
+  let collect := ReplayEvidence.collect root stats sections build accepted #[data]
+  let evidence ← collect
+  let changed (f : ComparatorFile) := { f with text := f.text ++ " " }
+  let missing (f : ComparatorFile) := { f with missing := some "missing" }
+  for mutate in [changed, missing] do
+    for bad in #[{ data with challenge := mutate data.challenge },
+        { data with solution := mutate data.solution }, { data with config := mutate data.config }] do
+      let passed ← try
+        discard <| ReplayEvidence.collect root stats sections build accepted #[bad]
+        pure true
+      catch _ => pure false
+      if passed then throw <| IO.userError "accepted a different comparison input"
+  let reused := { result with
+    recorded := true, checkers := checkers.map fun c => { c with declarations := none } }
+  let recorded ← ReplayEvidence.collect root stats sections build
+    { accepted with result := reused } #[data]
+  unless (recorded.getObjValAs? Bool "recorded").toOption == some true do
+    throw <| IO.userError "reproducible output hid record reuse"
+  IO.FS.writeFile (root / ReplayEvidence.filename) evidence.compress
+  let output ← IO.Process.output {
+    cmd := "python3"
+    args := #["-I", "-B", (packageDir / "scripts/check_replay_evidence.py").toString,
+      root.toString, "--project", project.toString, "--build", build,
+      "--sha256", Sha256.hexOfString evidence.compress,
+      "--lean-version", "test", "--con-leche", Sha256.hexOfString "con-leche",
+      "--con-ron", Sha256.hexOfString "con-ron", "--expect", h.name,
+      h.challengeModule.toString, h.solutionModule.toString, "Example.simpleResult"] }
+  unless output.exitCode == 0 do throw <| IO.userError output.stderr
+  ReplayEvidence.clear root
+  if ← (root / ReplayEvidence.filename).pathExists then throw <| IO.userError "stale receipt"
+  IO.FS.writeFile index ((comparatorIndexHtml view).render.replace build "old")
+  let passed ← try
+    discard <| collect
+    pure true
+  catch _ => pure false
+  if passed then throw <| IO.userError "accepted an old comparison index"
+  IO.FS.writeFile index (comparatorIndexHtml view).render
+  for invalid in ["", target ++ target, target.replace build "old",
+      target.replace "Comparator/Example/" "Comparator/Other/"] do
+    IO.FS.writeFile (dir / "index.html") invalid
+    let passed ← try
+      let _ ← collect
+      pure true
+    catch _ => pure false
+    if passed then throw <| IO.userError "accepted an invalid comparison page"
+
+/-- info: true -/
+#guard_msgs in
+#eval show CoreM Bool from do
+  let root ← IO.FS.createTempDir
+  try
+    publication root (← packageRoot)
+    return true
+  finally IO.FS.removeDirAll root
+
+-- A compiled-code site can describe a different project from the current working directory.
+-- Keep its source snapshot and its module build record current through publication.
+/-- info: true -/
+#guard_msgs in
+#eval show IO Bool from do
+  let root ← IO.FS.createTempDir
+  try
+    let text := "def publishedExample := 1\n"
+    let range : CodeSite.Range := ⟨⟨0, 0⟩, ⟨0, 25⟩⟩
+    let project : CodeSite.Project := { modules := #[
+      { module := `Example, source := "Example.lean"
+        declarations := #[{ name := `publishedExample, kind := "def", range := some range }] }] }
+    let source := root / "Example.lean"
+    let lib := root / ".lake/build/lib/lean"
+    IO.FS.createDirAll lib
+    IO.FS.writeFile source text
+    let compiled := "compiled".toUTF8
+    IO.FS.writeBinFile (lib / "Example.olean") compiled
+    let record := Json.mkObj [
+      ("inputs", toJson #[("Example.lean", lakeTextHash text)]),
+      ("outputs", Json.mkObj [("o", toJson (lakeBytesHash compiled ++ ".olean"))])]
+    IO.FS.writeFile (lib / "Example.trace") record.compress
+    let check := fun sources => do
+      try
+        CodeSite.validateExcerpts root project sources
+        pure true
+      catch _ => pure false
+    let sources : Std.HashMap Name String := ({} : Std.HashMap Name String).insert `Example text
+    unless ← check sources do return false
+    if ← check {} then return false
+    IO.FS.writeFile source (text ++ " ")
+    if ← check sources then return false
+    if ← check (sources.insert `Example (text ++ " ")) then return false
+    IO.FS.writeFile source text
+    IO.FS.writeFile (lib / "Example.olean") "other"
+    if ← check sources then return false
+    IO.FS.writeBinFile (lib / "Example.olean") compiled
+    IO.FS.removeFile source
+    return !(← check sources)
+  finally IO.FS.removeDirAll root
+
+-- A second source root can hold exactly the same text. Only one file was compiled.
+/-- info: true -/
+#guard_msgs in
+#eval show IO Bool from do
+  let root ← IO.FS.createTempDir
+  try
+    let dir := "Comparator/Example"
+    let lib := root / ".lake/build/lib/lean"
+    for path in #[root / dir, root / "src" / dir, lib / dir] do IO.FS.createDirAll path
+    let file := dir ++ "/Solution.lean"
+    let other := "src/" ++ file
+    let olean := lib / dir / "Solution.olean"
+    let trace := olean.withExtension "trace"
+    let text := "theorem exampleResult : True := by trivial\n"
+    let compiled := "compiled".toUTF8
+    IO.FS.writeFile (root / file) text
+    IO.FS.writeFile (root / other) text
+    IO.FS.writeBinFile olean compiled
+    let record (paths : Array String) := do
+      let inputs := paths.map fun path => (path, lakeTextHash text)
+      let json := Json.mkObj [
+        ("inputs", toJson inputs),
+        ("outputs", Json.mkObj [("o", toJson (lakeBytesHash compiled ++ ".olean"))])]
+      IO.FS.writeFile trace json.compress
+    let check := fun (displayed : String) => do
+      let result ← comparisonSourceStatus root [lib] `Comparator.Example.Solution file displayed
+      return result == .same
+    if ← check text then return false
+    record #[file]
+    unless ← check text do return false
+    record #[(root / file).toString]
+    unless ← check text do return false
+    record #[other]
+    let finder := ModuleFinder.ofLayout root #[".", "src"] [lib]
+    unless (← finder.source? `Comparator.Example.Solution) == some other &&
+        (← closureCauses finder `Comparator.Example.Solution).isEmpty do return false
+    if ← check text then return false
+    let edited := "theorem exampleResult : True := by sorry\n"
+    IO.FS.writeFile (root / file) edited
+    if ← check edited then return false
+    record #[file]
+    if ← check edited then return false
+    IO.FS.writeFile (root / file) text
+    for paths in #[#[], #[file, other], #[(root / "old" / file).toString],
+        #[(root / other).toString], #["src/../" ++ file]] do
+      record paths
+      if ← check text then return false
+    IO.FS.writeFile trace "{}"
+    if ← check text then return false
+    record #[file]
+    IO.FS.writeFile olean "changed"
+    if ← check text then return false
+    IO.FS.writeBinFile olean compiled
+    IO.FS.removeFile (root / file)
+    if ← check text then return false
+    IO.FS.writeFile (root / file) text
+    return ← check text
+  finally IO.FS.removeDirAll root
 
 end Verso.VersoBlueprintTests.BlueprintKernelReplay

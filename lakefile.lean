@@ -4,21 +4,17 @@ open Lake DSL
 -- Pin the matching Lean 4.36 stable dependency stack.
 -- Verso comes from the eric-vergo/verso fork's `release/v4.36.0` branch: upstream's `v4.36.0`
 -- tag plus the fork's manual features (dark theme, page-tag anchors, raw HTML in docstrings).
-require verso from git "https://github.com/eric-vergo/verso"@"94cea086b880f61f5b3847d30151b8e5f80e1259"
+require verso from git "https://github.com/eric-vergo/verso"@"4bcda3e76c851d9035cf4c59f62fff3e32834695"
 require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"v4.36.0"
--- Side-by-side nodes need `SubVerso.Module.findDecl?`, which is not in an upstream
--- SubVerso release. The commit below is on the branch `release/verso-v4.36.0` of
--- the eric-vergo/subverso fork: upstream's `verso-v4.36.0` tag (the SubVerso that
--- Verso v4.36.0 builds with) plus the lookup. Return to the upstream tag once a
--- release carries the lookup.
-require subverso from git "https://github.com/eric-vergo/subverso"@"4e04c61d96960d5a1461c6c870572ccb8b45a495"
+-- Side-by-side nodes use the declaration index in the stable SubVerso fork.
+require subverso from git "https://github.com/eric-vergo/subverso"@"81e03c895050c0db85c1931d5b783c08bc612ae7"
 require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.120"
 require lean_vir from git "https://github.com/ejgallego/lean-vir"@"64497b98aaa39378bc581f2f1e87c4412e2d4154"
 -- Typesets blueprint math when the site is built (`VersoBlueprint.StaticMath`).
-require leantex from git "https://github.com/eric-vergo/LeAnTeX"@"be3eb1be7bc199d1649e5638bf700641b90a0fdb"
+require leantex from git "https://github.com/eric-vergo/LeAnTeX"@"dc3e47008bddeac29c3dcaf9d9ecf6baccf9189f"
 
 -- Lays out and draws the dependency graph when the site is built (`VersoBlueprint.GraphLayout`).
-require pilean from git "https://github.com/eric-vergo/PILean"@"542cdfd77e179c7352d870ae6a2712d3622d5f86"
+require pilean from git "https://github.com/eric-vergo/PILean"@"85e1f0da95885574e6c6c178327ac5b917e2ecb6"
 
 package VersoBlueprint where
   leanOptions := #[⟨`experimental.module, true⟩]
@@ -194,6 +190,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintWorkQueue,
     `VersoBlueprintTests.ExternalDeclRender,
     `VersoBlueprintTests.ResidentBuild,
+    `VersoBlueprintTests.PublicXref,
     `VersoBlueprintTests.RuntimeCache,
     `VersoBlueprintTests.SerializedExtension,
     `VersoBlueprintTests.TestBlueprintRegistryMeta,

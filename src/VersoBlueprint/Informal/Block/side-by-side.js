@@ -1,6 +1,6 @@
 /*
  * Released under Apache 2.0 license as described in the file LICENSE.
- * Authors: Eric Vergo, Claude (Anthropic)
+ * Authors: Eric Vergo, Claude (Anthropic), GPT-6.3 Astra (OpenAI)
  */
 
 /*
@@ -11,7 +11,6 @@
  * node's proof toggles: "Proof [show]" on the prose side opens and closes the
  * prose proof and the node's Lean proofs together, with a short height
  * animation. Without this script every proof keeps its own native toggle.
- * Pages without side-by-side nodes are left untouched.
  */
 (function () {
   function attachProofs() {
@@ -153,6 +152,7 @@
     });
   }
 
+  const proofGroups = new WeakMap();
   let nextProofId = 0;
 
   function linkProofs(node) {
@@ -185,6 +185,8 @@
       });
     });
     if (!linked) return;
+    const group = [controller, ...lean];
+    group.forEach(details => proofGroups.set(details, group));
     node.setAttribute("data-bp-proofs-linked", "");
     const ids = Array.prototype.map.call(lean, function (details) {
       if (!details.id) details.id = "bp-lean-proof-" + nextProofId++;
@@ -228,16 +230,31 @@
     try {
       id = decodeURIComponent(fragment);
     } catch (error) {
-      // A malformed escape: look the fragment up as it is.
+      return;
     }
     if (!id) return;
     const target = document.getElementById(id);
     if (!target) return;
     let details = target.closest("details");
     while (details) {
-      if (!details.open) details.open = true;
+      const group = proofGroups.get(details);
+      if (group) setOpen(group, true, false);
+      else if (details._bpAnimation) setOpen([details], true, false);
+      else if (!details.open) details.open = true;
       details = details.parentElement ? details.parentElement.closest("details") : null;
     }
+  }
+
+  // Side-by-side pages can run without the general details module. Repeating
+  // a link to a proof must also cancel a close already in progress.
+  function repeatTarget(event) {
+    if (event.defaultPrevented || event.button !== 0 ||
+        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const link = event.target.closest?.("a[href]");
+    if (!link || link.hasAttribute("download") || !window.location.hash ||
+        link.href !== window.location.href) return;
+    const target = link.getAttribute("target") ?? document.querySelector("base[target]")?.target;
+    if (!target || target.toLowerCase() === "_self") openTarget();
   }
 
   // The status glyph legend ships as a template element with id
@@ -257,55 +274,17 @@
     if (host) host.appendChild(legend.cloneNode(true));
   }
 
-  // Display formulas wider than the informal column are set smaller to fit,
-  // down to 70% of their size; wider ones still scroll inside the column.
-  const minMathScale = 0.7;
-
-  function fitDisplayMath(column) {
-    column.querySelectorAll(".katex-display > .katex").forEach(function (math) {
-      math.style.fontSize = "";
-      const available = math.parentElement.clientWidth;
-      const needed = math.scrollWidth;
-      if (available <= 0 || needed <= available) return;
-      const scale = Math.max(minMathScale, available / needed);
-      const size = parseFloat(window.getComputedStyle(math).fontSize);
-      math.style.fontSize = (size * scale).toFixed(2) + "px";
-    });
-  }
-
-  function installMathFitting() {
-    const columns = document.querySelectorAll(".bp_sbs_informal");
-    if (columns.length === 0) return;
-    const fitAll = function () {
-      columns.forEach(fitDisplayMath);
-    };
-    // Formulas are typeset by a later script; fit them once the page has loaded
-    // and whenever a column changes width.
-    if (document.readyState === "complete") fitAll();
-    else window.addEventListener("load", fitAll);
-    if (window.ResizeObserver) {
-      let lastWidths = new WeakMap();
-      const observer = new ResizeObserver(function (entries) {
-        entries.forEach(function (entry) {
-          const width = Math.round(entry.contentRect.width);
-          if (lastWidths.get(entry.target) === width) return;
-          lastWidths.set(entry.target, width);
-          fitDisplayMath(entry.target);
-        });
-      });
-      columns.forEach(function (column) {
-        observer.observe(column);
-      });
-    }
-  }
-
   function install() {
     attachProofs();
     installProofToggles();
     openTarget();
     window.addEventListener("hashchange", openTarget);
+    // Share a single click listener with open-target-details.mjs in either
+    // load order. Its listener consults this opener on each repeat.
+    const repeatKey = Symbol.for("verso-blueprint.repeat-target");
+    if (!document[repeatKey]) window.addEventListener("click", repeatTarget);
+    document[repeatKey] = openTarget;
     installLegend();
-    installMathFitting();
   }
 
   if (document.readyState === "loading") {

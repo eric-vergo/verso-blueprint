@@ -6,6 +6,7 @@ Authors: Eric Vergo, Claude (Anthropic)
 import Lean.Util.FoldConsts
 import VersoBlueprint.Axioms
 import VersoBlueprint.BuildRecord
+import VersoBlueprint.DeclarationSource
 import VersoBlueprint.Stats.Collect
 import VersoBlueprint.Stats.ComparatorLayout
 
@@ -137,6 +138,16 @@ def ambiguousModule? (path : System.SearchPath) (module : Name) : IO (Option Str
   let files ← compiledFilesOf path module
   if files.size ≤ 1 then return none
   return some s!"{module}: {", ".intercalate (files.toList.map (·.toString))}"
+
+/-- Compare the displayed file with the actual compiled module and its one source record.
+The public Comparator layout always displays the file at the project root. -/
+def comparisonSourceStatus (root : System.FilePath) (path : System.SearchPath) (module : Name)
+    (file text : String) : IO Provenance := do
+  unless file == modulePath module "lean" do
+    return .unknown s!"The displayed source for {module} is outside the Comparator layout"
+  let #[olean] ← compiledFilesOf path module
+    | return .unknown s!"Missing or ambiguous compiled module {module}"
+  comparisonProvenance root olean file text
 
 /-! ## Source text -/
 
@@ -483,6 +494,12 @@ def Headline.compute (config : ChallengeConfig) (root : System.FilePath)
   let env ← getEnv
   let challengeFile ← moduleSource? root layout.sourceDirs config.challengeModule
   let solutionFile ← moduleSource? root layout.sourceDirs config.solutionModule
+  -- A configured comparison always shows the two files next to comparator.json, even
+  -- when the project has other source roots containing modules of the same names.
+  let challengeFile := if config.configFile.isSome then some (modulePath config.challengeModule "lean")
+    else challengeFile
+  let solutionFile := if config.configFile.isSome then some (modulePath config.solutionModule "lean")
+    else solutionFile
   let base : Headline := {
     name := config.name
     challengeModule := config.challengeModule, solutionModule := config.solutionModule
@@ -510,7 +527,10 @@ def Headline.compute (config : ChallengeConfig) (root : System.FilePath)
       return unavailable .challengeOutOfDate (some file)
     -- the statements shown are cut from this text, the verdict is about the compiled module:
     -- the text must be the one it was compiled from
-    match ← provenanceOf olean file text (what := "the compiled challenge") with
+    let provenance ← if config.configFile.isSome then
+        comparisonSourceStatus root path config.challengeModule file text
+      else provenanceOf olean file text (what := "the compiled challenge")
+    match provenance with
     | .same => pure ()
     | .differs => return unavailable .challengeOutOfDate (some file)
     | .unknown why => return unavailable .challengeProvenanceUnknown (some why)
@@ -523,6 +543,14 @@ def Headline.compute (config : ChallengeConfig) (root : System.FilePath)
   let some scope := importClosure env config.solutionModule
     | return { unavailable .solutionNotImported (some config.solutionModule.toString) theorems
                with unjudged }
+  if config.configFile.isSome then
+    let some file := solutionFile | return unavailable .solutionProvenanceUnknown none theorems
+    let text ← ComparatorLayout.readLimited (root / file) ComparatorLayout.leanFileLimit
+    let .ok text := text | return unavailable .solutionProvenanceUnknown (some file) theorems
+    match ← comparisonSourceStatus root path config.solutionModule file text with
+    | .same => pure ()
+    | .differs => return unavailable .solutionOutOfDate (some file) theorems
+    | .unknown why => return unavailable .solutionProvenanceUnknown (some why) theorems
   -- the verdict is about the compiled modules: every project module the challenge and the
   -- solution are built on must be the text that was compiled
   let finder := ModuleFinder.ofLayout root layout.sourceDirs path
@@ -791,6 +819,64 @@ def noWorkerText : String :=
   "no program is known that loads the compiled modules in a process of its own: a generator \
     that `lean --run` runs is given one with --kernel-replay-with (`vbp build` passes itself)"
 
+/-- Input bytes for one named comparison. Only digests are published. -/
+structure ComparisonInput where
+  name : String
+  challenge : String
+  solution : String
+  config : String
+deriving BEq, ToJson
+
+/-- Snapshot the files in the layout and check that the configuration in the replay
+request came from this configuration text. -/
+def comparisonInputs (root : System.FilePath) (configs : Array ChallengeConfig)
+    (path? : Option System.SearchPath := none) :
+    IO (Array ComparisonInput) := do
+  configs.mapM fun c => do
+    unless ComparatorLayout.isChallengeName c.name do
+      throw <| IO.userError "Invalid publication challenge name"
+    let folder := ComparatorLayout.folderOf c.name
+    let read (file : String) (limit : Nat) := do
+      let path := s!"{folder}/{file}"
+      match ← ComparatorLayout.readLimited (root / path) limit with
+      | .ok text => pure text
+      | .error why => throw <| IO.userError s!"Cannot publish {path}: {why}"
+    let config ← read comparatorConfigFile ComparatorLayout.configLimit
+    let (parsed, errors) := ComparatorLayout.checkConfig
+      s!"{folder}/{comparatorConfigFile}" c.name config
+    unless errors.isEmpty && (toJson parsed).compress == (toJson c).compress do
+      throw <| IO.userError s!"Configuration changed for {c.name}"
+    let challenge ← read ComparatorLayout.challengeFileName ComparatorLayout.leanFileLimit
+    let solution ← read ComparatorLayout.solutionFileName ComparatorLayout.leanFileLimit
+    if let some path := path? then
+      for (mod, text) in [(c.challengeModule, challenge), (c.solutionModule, solution)] do
+        let .same ← comparisonSourceStatus root path mod (modulePath mod "lean") text
+          | throw <| IO.userError s!"Cannot verify the displayed source for {mod}"
+    return {
+      name := c.name, challenge := Sha256.hexOfString challenge
+      solution := Sha256.hexOfString solution, config := Sha256.hexOfString config }
+
+/-- Check the comparison closure against the project at the original replay root. -/
+private def recheckComparison (root : System.FilePath) (layout : WorkspaceLayout)
+    (path : System.SearchPath) (inputs : Array ComparisonInput) : IO Unit := do
+  let configs ← ComparatorLayout.challengesAt root
+  let finder := ModuleFinder.ofLayout root layout.sourceDirs path
+  for c in configs do
+    if let some (_, why) ← sourcesUnavailable? finder c.challengeModule c.solutionModule then
+      throw <| IO.userError s!"Cannot publish {c.name}: {why}"
+  unless (← comparisonInputs root configs (some path)) == inputs do
+    throw <| IO.userError "Comparator files changed during replay or rendering"
+
+/-- A successful replay before any reproducible rendering projection. The key identifies
+the export that passed the census and both checks, or matched the acceptance record. -/
+structure AcceptedReplay where
+  key : ExportKey
+  result : Replay.Result
+  challenges : Array Headline
+  inputs : Array ComparisonInput := #[]
+  /-- Reopen the original inputs just before publication. -/
+  recheck : IO Unit := pure ()
+
 /-- The statistics with the kernel replay of the project at `root` (`Informal.Replay`): of the
 Lean declarations `targets` of the site's nodes and of the theorems the project's Comparator
 challenge judges, with everything they depend on.
@@ -805,11 +891,13 @@ captured one: the comparison, the axioms (walked from the terms, not read from t
 modules record) and the export that is checked then all come from the same loaded modules.
 `nodeOf` gives the node of a judged theorem where the new headline has none. `config?` replaces
 the configuration read from the environment (`ReplayConfig.fromEnv`), and `challenges?` the
-challenges found under `root` (`ComparatorLayout.challengesAt`). -/
+challenges found under `root` (`ComparatorLayout.challengesAt`). The `accepted` callback receives
+the raw acceptance when the replay worker supplied comparisons. -/
 def ProjectStats.withKernelReplayAt (stats : ProjectStats) (root : System.FilePath)
     (targets : Array ReplayTarget) (config? : Option ReplayConfig := none)
     (compare : Bool := true) (nodeOf : Name → Option Name := fun _ => none)
-    (challenges? : Option (Array ChallengeConfig) := none) :
+    (challenges? : Option (Array ChallengeConfig) := none)
+    (accepted : AcceptedReplay → IO Unit := fun _ => pure ()) :
     IO ProjectStats := do
   let config ← match config? with
     | some config => pure config
@@ -858,6 +946,9 @@ def ProjectStats.withKernelReplayAt (stats : ProjectStats) (root : System.FilePa
           unavailable := some .modulesNotLoaded, unavailableDetail := some why } }
   let notLoaded (message : String) : ProjectStats :=
     uncompared (noVerdict stats .failed (some message)) message
+  let inputs ← if (← IO.getEnv DeclarationSource.evidenceBuildVar).isSome then
+      comparisonInputs root challenges
+    else pure #[]
   let work ← IO.FS.createTempDir
   let exportFile := work / "export.ndjson"
   let request : ReplayRequest := {
@@ -926,15 +1017,22 @@ def ProjectStats.withKernelReplayAt (stats : ProjectStats) (root : System.FilePa
     | .ok toolchain, some prepared =>
       checkExport config toolchain prepared exportFile deadline
   cleanUp
+  if result.outcome == .accepted && !reply.headlines.isEmpty then
+    if let some key := reply.prepared?.bind (·.key?) then
+      let path := config.searchPath.toList ++
+        stats.layout.libraryDirs.toList.map (fun dir : String => root / dir)
+      let recheck := recheckComparison root stats.layout path inputs
+      if !inputs.isEmpty then recheck
+      accepted { key, result, challenges := stats.challenges, inputs, recheck }
   return { stats with replay := some result }
 
 /-- `withKernelReplayAt` for the project in the working directory. Like `refreshWorkspace`,
 nothing is replayed when the working directory is not the captured project. -/
-def ProjectStats.withKernelReplay (stats : ProjectStats) (targets : Array ReplayTarget) :
-    IO ProjectStats := do
+def ProjectStats.withKernelReplay (stats : ProjectStats) (targets : Array ReplayTarget)
+    (accepted : AcceptedReplay → IO Unit := fun _ => pure ()) : IO ProjectStats := do
   let root ← projectRoot stats.layout.projectRoot
   unless (← ProjectIdentity.read root).name == stats.identity.name do
     return stats
-  stats.withKernelReplayAt root targets
+  stats.withKernelReplayAt root targets (accepted := accepted)
 
 end Informal.Stats

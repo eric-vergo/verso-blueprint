@@ -1,6 +1,6 @@
 /-
 Released under Apache 2.0 license as described in the file LICENSE.
-Authors: Eric Vergo, Claude (Anthropic)
+Authors: Eric Vergo, Claude (Anthropic), GPT-6.3 Astra (OpenAI)
 -/
 
 import Lean.Elab.Frontend
@@ -12,6 +12,8 @@ import Lake.Load.Workspace
 import VersoBlueprint
 import VersoBlueprint.PreviewManifest
 import VersoBlueprint.Resident
+import VersoBlueprint.StaticMath
+import VersoBlueprint.Stats.ComparatorLayout
 import VersoBlueprint.VbpComparator
 
 /-!
@@ -71,6 +73,7 @@ deriving Inhabited
 
 /-- Where the session's sources stood when they were last loaded or substituted. -/
 structure Sources where
+  /-- The generator file and any Comparator inputs that require a Lake build. -/
   generatorHash : UInt64
   /-- In import order: a module comes after the modules it imports. -/
   modules : Array SourceModule := #[]
@@ -81,6 +84,14 @@ deriving Inhabited
 /-- Whether `file` is a source the user edits (not a checkout under `.lake`). -/
 def isWorkspaceSource (file : FilePath) : Bool :=
   !((file.toString.splitOn "/.lake/").length > 1)
+
+/-- Opening a package as the project makes its own sources editable. Only exclude
+Lake directories below that root, retaining the usual rule for outside packages. -/
+private def isProjectSource (root file : FilePath) : Bool :=
+  if file == root then true
+  else if let some rel := file.toString.dropPrefix? (root.toString ++ "/") then
+    isWorkspaceSource ⟨"/" ++ rel.toString⟩
+  else isWorkspaceSource file
 
 /-- The header of a Lean file. -/
 def readHeader (file : FilePath) : IO ModuleHeader := do
@@ -103,7 +114,12 @@ where
     modify fun (seen, out) => (seen.insert name, out)
     let some mod := ws.findModule? name | return
     let file := mod.leanFile
-    unless isWorkspaceSource file do return
+    -- Leave Lake's dependency packages at the import boundary. A workspace library's
+    -- srcDir can pass through .lake on its way back to a local source.
+    unless isProjectSource ws.root.dir mod.pkg.dir do return
+    unless isProjectSource ws.root.dir file do
+      let resolved ← try IO.FS.realPath file catch _ => return
+      unless isProjectSource ws.root.dir resolved do return
     let some hash ← fileHash? file | return
     let header ← readHeader file
     let imports := header.imports.map (·.module)
@@ -113,11 +129,16 @@ where
 /-- The configuration files whose change ends the session. -/
 def configFiles (ws : Lake.Workspace) : Array FilePath := Id.run do
   let root := ws.root.dir
-  let mut files : Array FilePath := #[root / "lean-toolchain", root / "lake-manifest.json",
-    root / ".lake" / "package-overrides.json"]
+  let mut files : Array FilePath := #[root / "lean-toolchain", ws.manifestFile,
+    ws.packageOverridesFile]
   for pkg in ws.packages do
-    if isWorkspaceSource pkg.dir then
-      files := files.push (pkg.dir / pkg.configFile)
+    if isProjectSource root pkg.dir then
+      let file := pkg.dir / pkg.relConfigFile
+      files := files.push file
+      -- Lake tries Lean before TOML for extensionless configuration paths. The loaded
+      -- package retains only the selected path, even for a local path dependency.
+      if file.extension == some "toml" then
+        files := files.push (file.withExtension "lean")
   return files
 
 /-- The module of the generator's `%doc X`, if any. -/
@@ -161,7 +182,7 @@ def plan (loaded now : Sources) (chapters : NameSet) : Plan := Id.run do
     if (loaded.config.find? (·.1 == file) |>.map (·.2)) != some hash then
       return .restart file
   if loaded.generatorHash != now.generatorHash then
-    return .lake "the generator file changed"
+    return .lake "the generator or its Comparator inputs changed"
   if loaded.modules.map (·.name) != now.modules.map (·.name) then
     return .lake "the set of imported workspace modules changed"
   let mut changed := #[]
@@ -338,6 +359,8 @@ structure Session where
   recentChapters : Array Name := #[]
   /-- Chapters substituted since the last load. -/
   rebuilt : Lean.NameMap Rebuilt := {}
+  /-- Configuration of the workspace, retained even when loading the generator fails. -/
+  workspaceConfig : Array (FilePath × Option UInt64) := #[]
 
 /--
 How many chapter environments a session keeps. Each holds an import of the chapter's whole
@@ -354,17 +377,76 @@ def Session.keepChapterEnv (s : Session) (module : Name) (setup : ModuleSetup)
   let envs := dropped.foldl (init := s.chapterEnvs) fun envs name => envs.erase name
   return { s with chapterEnvs := envs.insert module (setup, snapshot), recentChapters := recent }
 
-/-- The sources now, over the closure of the generator's imports. -/
-def scan (ws : Lake.Workspace) (generatorFile : FilePath) (imports : Array Name) : IO Sources := do
+private def scanConfig (ws : Lake.Workspace) : IO (Array (FilePath × Option UInt64)) :=
+  (configFiles ws).mapM fun file => return (file, ← fileHash? file)
+
+open Informal.Stats Informal.Stats.ComparatorLayout in
+/-- Watch the named challenge folders without repeating the full project layout check on
+each request. The module scan handles the Lean files and their transitive imports. -/
+private def comparisonConfigs (ws : Lake.Workspace) : IO (Option (Array (String × UInt64))) := do
+  let root := ws.root.dir
+  if (← entryAt (root / comparatorConfigFile)) != .missing then return none
+  let dir := root / folder
+  match ← entryAt dir with
+  | .missing => return some #[]
+  | .dir => pure ()
+  | _ => return none
+  unless ← hasComparatorFolder root do return none
+  let names := (← namesIn dir).filter (!·.startsWith ".")
+  if names.size > challengeLimit then return none
+  let mut configs := #[]
+  for name in names do
+    let path := dir / name
+    unless isChallengeName name && (← entryAt path) == .dir do return none
+    let files := (← namesIn path).filter (!·.startsWith ".")
+    unless files.size == challengeFiles.length && challengeFiles.all files.contains do return none
+    for (mod, file) in [(challengeModuleOf name, challengeFileName),
+        (solutionModuleOf name, solutionFileName)] do
+      let .file size ← entryAt (path / file) | return none
+      if size > leanFileLimit then return none
+      if (← VersoBlueprint.Vbp.comparisonSourceProblem? ws mod (path / file)).isSome then return none
+    let .ok text ← readLimited (path / comparatorConfigFile) configLimit | return none
+    configs := configs.push (name, hash text)
+  return some configs
+
+/-- Recover one import closure from a joint scan, without reading shared imports twice.
+The modules are in import order, so each visit adds its imports before we reach them. -/
+private def closureOf (modules : Array SourceModule) (roots : Array Name) : Array SourceModule := Id.run do
+  let mut needed : NameSet := roots.foldl (·.insert ·) {}
+  for m in modules.reverse do
+    if needed.contains m.name then needed := m.imports.foldl (·.insert ·) needed
+  return modules.filter fun m => needed.contains m.name
+
+open Informal.Stats.ComparatorLayout in
+/-- Include the challenge modules even though the generator imports only their solutions. -/
+private def scanInputs (ws : Lake.Workspace) (generatorFile : FilePath) (imports : Array Name)
+    (strays : Bool) : IO Sources := do
   let some generatorHash ← fileHash? generatorFile
     | throw <| IO.userError s!"cannot read {generatorFile}"
-  let modules ← scanModules ws imports
-  let config ← (configFiles ws).mapM fun file => return (file, ← fileHash? file)
-  return { generatorHash, modules, config }
+  let comparisons ← if strays then pure none else comparisonConfigs ws
+  let roots := (comparisons.getD #[]).flatMap fun (name, _) =>
+    #[challengeModuleOf name, solutionModuleOf name]
+  let all ← scanModules ws (imports ++ roots)
+  let config ← scanConfig ws
+  if comparisons == some #[] then return { generatorHash, modules := all, config }
+  -- Challenge-only imports cannot become chapters. Even a shared chapter needs a Lake
+  -- build when it changes an input to a compiled comparison.
+  let modules := closureOf all imports
+  let checked := (closureOf all roots).map fun m => (m.name, m.hash)
+  return { generatorHash := hash (generatorHash, comparisons, checked), modules, config }
+
+/-- Check for misplaced configurations on each warm build, including projects with no
+challenges. A full load already does this walk in `checkLayout`. -/
+def scan (ws : Lake.Workspace) (generatorFile : FilePath) (imports : Array Name) : IO Sources := do
+  let strays ← Informal.Stats.ComparatorLayout.strayConfigs ws.root.dir
+  scanInputs ws generatorFile imports (!strays.isEmpty)
 
 /-- Lake builds the generator's imports and the Comparator challenges (after their layout was
 checked, `VersoBlueprint.Vbp.checkLayout`); load the imports and the generator. -/
 def load (s : Session) : IO Session := do
+  -- An edit during a Lake build must still count as a change on the next request.
+  let generatorImports ← headerImports s.generatorFile
+  let sources ← scanInputs s.ws s.generatorFile generatorImports false
   let report ← VersoBlueprint.Vbp.checkLayout (← IO.currentDir) (some s.ws)
   unless report.violations.isEmpty do throw (IO.userError report.errorText)
   VersoBlueprint.Vbp.buildComparatorChallenges s.ws report.challenges
@@ -374,8 +456,6 @@ def load (s : Session) : IO Session := do
   if generator.hasErrors then throw <| IO.userError s!"{s.generatorFile} has errors"
   let env := generator.env
   let main ← generatorMain env generator.opts
-  let generatorImports ← headerImports s.generatorFile
-  let sources ← scan s.ws s.generatorFile generatorImports
   let chapters := match docModuleOf? (← IO.FS.readFile s.generatorFile) with
     | some root => (chaptersOf sources.modules generatorImports root).filter fun c =>
       env.contains (docName c)
@@ -430,6 +510,13 @@ structure Outcome where
 
 /-- Serve one build request. -/
 def build (s : Session) (full : Bool) : IO (Session × Outcome) := do
+  -- A full build reloads the generator, but Lake still uses the same workspace.
+  let config := if s.workspaceConfig.isEmpty then
+      s.loaded?.map (·.sources.config) |>.getD #[]
+    else s.workspaceConfig
+  for (file, expected) in config do
+    if (← fileHash? file) != expected then
+      return (s, { code := 3, mode := "restart", restart? := some s!"{file} changed" })
   let lakePath (s : Session) : IO (Session × Outcome) := do
     let s ← load s
     let some loaded := s.loaded? | return (s, { code := 1, mode := "full" })
@@ -502,6 +589,9 @@ partial def run (ws : Lake.Workspace) (generatorFile : FilePath) (generatorArgs 
       catch err => do
         IO.eprintln s!"vbp resident: {err}"
         pure ({ s with loaded? := none }, { code := 1, mode := "full" })
+      finally
+        -- Keep both successful and failed layouts only for the current request.
+        Informal.StaticMath.layoutCache.set {}
     if let some why := outcome.restart? then
       IO.println s!"vbp resident: restart ({why})"
       stdout.flush
@@ -519,6 +609,7 @@ partial def run (ws : Lake.Workspace) (generatorFile : FilePath) (generatorArgs 
       | .ok .quit => return 0
       | .ok request => serve s request
     next
-  serve { ws, generatorFile, generatorArgs } (.build false)
+  let workspaceConfig ← scanConfig ws
+  serve { ws, generatorFile, generatorArgs, workspaceConfig } (.build false)
 
 end VersoBlueprint.Vbp.Resident

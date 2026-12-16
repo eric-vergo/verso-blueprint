@@ -1,5 +1,5 @@
 # Released under Apache 2.0 license as described in the file LICENSE.
-# Authors: Eric Vergo, Claude (Anthropic)
+# Authors: Eric Vergo, Claude (Anthropic), GPT-6.3 Astra (OpenAI)
 
 """Build a copy of `project_template` as a new repository would: alone in an empty directory.
 
@@ -10,7 +10,13 @@ check then requires the `VersoBlueprint` package it resolved to be that reposito
 
 `--local-clone NAME=PATH` places a package from a local Git repository instead of fetching it: it
 is cloned from `PATH`, checked out at the pinned revision and given the pinned URL as its origin,
-which is what Lake would have fetched. The `VersoBlueprint` package itself is always fetched.
+which is what Lake would have fetched. In build mode Lake always fetches VersoBlueprint.
+
+`--offline-stage --keep DIR` only stages the committed template and Git sources at DIR/project.
+Pass --local-clone NAME=PATH for each other package, using Lake folder names without guillemets.
+Each repository must already have the pinned commit and matching origin. The template pin must
+match this checkout's committed generator inputs. This mode runs no Lake command or native test.
+Use a separate network-isolated build to verify native compilation and site generation.
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
 from scripts.blueprint_harness_utils import lean_low_priority_command, use_private_replay_record
+from scripts.pin_project_template import check_pin, entries, git, git_env, verify_lock
 
 PREFIX = "[project-template-standalone]"
 REQUIRE_PATTERN = re.compile(
@@ -88,8 +95,95 @@ def place_local_clone(project_dir: Path, name: str, source: Path) -> None:
     run(["git", "-C", str(destination), "remote", "set-url", "origin", entry["url"]], cwd=project_dir)
 
 
+def read_git(root: Path, *args: str) -> str:
+    """Run a local Git command and refuse incomplete sources."""
+    result = git(*args, root=root)
+    if result.returncode:
+        raise SystemExit(f"{PREFIX} {root}: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def stage_package(source: Path, destination: Path, entry: dict) -> None:
+    """Copy just the pinned commit and tree into an independent shallow repository."""
+    url, rev = entry["url"], entry["rev"]
+    if not (source / ".git").exists():
+        raise SystemExit(f"{PREFIX} missing local repository {source}")
+    origin = read_git(source, "config", "--local", "--get-all", "remote.origin.url")
+    if (origin.removesuffix(".git") != url.removesuffix(".git")
+            or read_git(source, "remote", "get-url", "--all", "origin") != origin):
+        raise SystemExit(f"{PREFIX} {source}: origin differs from {url}")
+    if read_git(source, "cat-file", "-t", rev) != "commit":
+        raise SystemExit(f"{PREFIX} expected commit {rev}")
+    # Use an explicit object list. No clone transport, alternate object store, cached worktree,
+    # replacement ref, or build directory from the source survives in the staged repository.
+    tree = read_git(source, "rev-parse", f"{rev}^{{tree}}")
+    objects = read_git(source, "ls-tree", "-rt", "--format=%(objectname)", rev)
+    destination.mkdir(parents=True)
+    read_git(destination, "init", "-q", "--template=")
+    (destination / ".git/shallow").write_text(rev + "\n", encoding="ascii")
+    with tempfile.TemporaryFile() as pack:
+        subprocess.run(["git", "pack-objects", "--stdout"], cwd=source, env=git_env(),
+                       input=f"{rev}\n{tree}\n{objects}\n".encode("ascii"), stdout=pack, check=True)
+        pack.seek(0)
+        subprocess.run(["git", "index-pack", "--stdin", "--strict"], cwd=destination, env=git_env(),
+                       stdin=pack, stdout=subprocess.DEVNULL, check=True)
+    read_git(destination, "fsck", "--strict", "--no-dangling", rev)
+    read_git(destination, "remote", "add", "origin", url)
+    read_git(destination, "checkout", "-q", "--detach", rev)
+    if (read_git(destination, "rev-parse", "HEAD") != rev
+            or read_git(destination, "remote", "get-url", "origin") != url
+            or read_git(destination, "status", "--porcelain", "--ignored")
+            or (destination / ".lake").exists()
+            or (destination / entry["configFile"]).is_symlink()
+            or not (destination / entry["configFile"]).is_file()):
+        raise SystemExit(f"{PREFIX} incomplete checkout of {entry['name']} at {rev}")
+
+
+def offline_stage(root: Path, project: Path, sources: list[str]) -> None:
+    """Stage the committed template and its complete Git lock without executing project code."""
+    head = read_git(root, "rev-parse", "HEAD")
+    # Ignore untracked state, including ignored caches. Refuse local changes to tracked inputs.
+    template = root / "project_template"
+    files = read_git(root, "ls-tree", "-rz", head, "--", "project_template")
+    if not files:
+        raise SystemExit(f"{PREFIX} no committed template")
+    project.mkdir()
+    for record in files.rstrip("\0").split("\0"):
+        meta, name = record.split("\t", 1)
+        mode, _, oid = meta.split()
+        relative = Path(name).relative_to("project_template")
+        if mode not in ("100644", "100755") or any(p in (".lake", "_out", ".git") for p in relative.parts):
+            raise SystemExit(f"{PREFIX} unsupported template input {name}")
+        content = subprocess.check_output(["git", "cat-file", "blob", oid], cwd=root, env=git_env())
+        original = template / relative
+        if original.is_symlink() or original.read_bytes() != content:
+            raise SystemExit(f"{PREFIX} uncommitted template input {name}")
+        target = project / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        target.chmod(int(mode, 8) & 0o777)
+    verify_lock(project, root)
+    _, pin = template_pin(project)
+    problems = check_pin(pin, head=head, root=root)
+    if problems:
+        raise SystemExit(f"{PREFIX} {'; '.join(problems)}")
+    packages = entries((project / "lake-manifest.json").read_text(encoding="utf-8"), "ProjectTemplate")
+    folders = {name.strip("«»"): e for name, e in packages.items()}
+    locations = {"VersoBlueprint": root}
+    for item in sources:
+        name, _, path = item.partition("=")
+        if name in locations or name not in folders or not path:
+            raise SystemExit(f"{PREFIX} duplicate or invalid local source {item!r}")
+        locations[name] = Path(path).resolve(strict=True)
+    if missing := folders.keys() - locations.keys():
+        raise SystemExit(f"{PREFIX} missing local sources: {sorted(missing)}")
+    for name, entry in folders.items():
+        stage_package(locations[name], project / ".lake/packages" / name, entry)
+    print(f"{PREFIX} staged {len(folders)} packages from template {head}, "
+          f"VersoBlueprint {pin}. Native build not run.")
+
+
 def main() -> int:
-    use_private_replay_record()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--local-clone",
@@ -103,7 +197,25 @@ def main() -> int:
         default=None,
         help="Build in this new directory, and keep it, instead of a temporary one.",
     )
+    parser.add_argument("--offline-stage", action="store_true",
+                        help="Stage committed sources only. Requires --keep and every dependency "
+                             "via --local-clone except VersoBlueprint. Native build not run.")
     args = parser.parse_args()
+    if args.offline_stage:
+        if not args.keep:
+            parser.error("--offline-stage requires --keep DIR")
+        parent = Path(args.keep).resolve()
+        parent.mkdir(parents=True, exist_ok=True)
+        if any(parent.iterdir()):
+            parser.error(f"{parent} is not empty")
+        with tempfile.TemporaryDirectory(dir=parent) as tmp:
+            staged = Path(tmp) / "project"
+            offline_stage(PACKAGE_ROOT, staged, args.local_clone)
+            staged.rename(parent / "project")
+        print(f"{PREFIX} sources available at {parent / 'project'}")
+        return 0
+
+    use_private_replay_record()
 
     with tempfile.TemporaryDirectory(prefix="verso-blueprint-template-standalone-") as tmp:
         parent = Path(args.keep) if args.keep is not None else Path(tmp)

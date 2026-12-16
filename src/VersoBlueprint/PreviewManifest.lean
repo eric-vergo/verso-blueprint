@@ -31,8 +31,10 @@ import VersoBlueprint.Lib.PreviewSource
 import VersoBlueprint.PreviewCache
 import VersoBlueprint.PreviewManifest.Cli
 import VersoBlueprint.PreviewManifest.ExternalMarkupRender
+import VersoBlueprint.PreviewManifest.PublicXref
 import VersoBlueprint.PreviewRender
 import VersoBlueprint.RenderModel
+import VersoBlueprint.ReplayEvidence
 import VersoBlueprint.Resident
 import VersoBlueprint.RenderingResolution
 import VersoBlueprint.GraphApi
@@ -1919,61 +1921,11 @@ def schemaJson : Json :=
 private def jsonPretty (json : Json) : String :=
   json.render.pretty 80
 
-private def xrefExcludedDomainNames : Array Name :=
-  Informal.TraversalIndex.allSpecs.filterMap fun spec =>
-    match spec.kind with
-    | .semanticDomain => none
-    | .internalIndex | .runtimeCache | .accumulator => some spec.name
-
-private def isPublicXrefDomain (name : Name) : Bool :=
-  !xrefExcludedDomainNames.any (· == name)
-
-private def publicXrefDomains (state : TraverseState) :
-    Verso.NameMap Verso.Multi.Domain := Id.run do
-  let mut publicDomains : Verso.NameMap Verso.Multi.Domain := {}
-  for (name, domain) in state.domains do
-    if isPublicXrefDomain name then
-      let domain := if name == Informal.TraversalIndex.Nodes.domainName then
-        { domain with objects := domain.objects.filterMap fun _ obj => do
-            if obj.ids.isEmpty then none else do
-              let node ← (fromJson? (α := Informal.RenderNode) obj.data).toOption
-              -- Public links need resolved node metadata, not code rendering payloads.
-              let canonical := Informal.TraversalIndex.Nodes.resolveCanonical state node
-              let data : Informal.BlockData := { canonical with codeData := none }
-              let target ← Informal.TraversalIndex.Nodes.target? state node.label
-              some { obj with data := toJson data, ids := { target } } }
-        else domain
-      publicDomains := publicDomains.insert! name domain
-  publicDomains
-
-def buildPublicXrefJson (state : TraverseState) : Json :=
-  Verso.Multi.xrefJson (publicXrefDomains state) state.externalTags
-
-private def replaceFindPageXref (html xrefJson : String) : Option String :=
-  let marker := "window.xref = "
-  match html.splitOn marker with
-  | before :: afterMarkerPart :: afterMarkerParts =>
-      let afterMarker := String.intercalate marker (afterMarkerPart :: afterMarkerParts)
-      match afterMarker.splitOn Verso.Genre.Manual.find.js with
-      | _oldJson :: afterFindJsPart :: afterFindJsParts =>
-          some <|
-            before ++ marker ++ xrefJson ++ ";\n" ++
-            Verso.Genre.Manual.find.js ++
-            String.intercalate Verso.Genre.Manual.find.js (afterFindJsPart :: afterFindJsParts)
-      | _ => none
-  | _ => none
-
+/-- Write public domains and keep the finder in sync with them in either output format. -/
 def emitPublicXref (mode : Mode) (logError : String → IO Unit) (cfg : Verso.Genre.Manual.Config)
     (state : TraverseState) : IO Unit := do
   let outDir := outDirForMode cfg mode
-  let json := (buildPublicXrefJson state).compress
-  IO.FS.writeFile (outDir / "xref.json") json
-  let findIndex := outDir / "find" / "index.html"
-  if ← findIndex.pathExists then
-    let html ← IO.FS.readFile findIndex
-    match replaceFindPageXref html json with
-    | some html => IO.FS.writeFile findIndex html
-    | none => logError s!"Blueprint xref filter: could not find embedded xref payload in {findIndex}"
+  writePublicXref outDir logError state
 
 private structure BlockHeadingParts where
   caption : String
@@ -2938,6 +2890,13 @@ private def emitBlueprintHtml
     withTimedBuildProgress cfg.verbose s!"loading highlighted source of {modules.size} Lean modules" <|
       Informal.DeclarationSource.prepare (← IO.currentDir) modules
         (logWarning := fun msg => IO.eprintln s!"warning: {msg}")
+    -- Check all requested sources before emission, including cached and folded cards.
+    if ← Informal.DeclarationSource.publishing then
+      for decoded in Informal.TraversalIndex.LeanCodePreviews.entries prepared.state do
+        let .ok stored := decoded
+          | throw <| IO.userError "Cannot publish an unreadable declaration record"
+        if let .externalDecl decl := stored.data.source then
+          discard <| Informal.DeclarationSource.find? decl
   let prepared ← match previewConfig? with
     | none => pure prepared
     | some previewConfig => do
@@ -3013,7 +2972,9 @@ private def blueprintMainCore (text : Part Manual)
     (sideBySide : Bool := false)
     (statsPage? : Option Informal.Commands.StatsPageData := some {})
     (comparatorPages : Array Informal.Commands.ChallengePageData := #[])
-    (sidebar : Bool := false) : IO UInt32 :=
+    (sidebar : Bool := false)
+    (accepted? : Option Stats.AcceptedReplay := none)
+    (validateSources : IO Unit := pure ()) : IO UInt32 :=
   ReaderT.run go extensionImpls
 where
   go : ReaderT ExtensionImpls IO UInt32 := do
@@ -3030,6 +2991,7 @@ where
     let htmlText := Informal.Commands.withComparatorPages htmlText comparatorPages
     let (sideBySideFlag, options) := parseSideBySideFlag options
     let sideBySide := sideBySide || sideBySideFlag
+    Informal.DeclarationSource.requestCards sideBySide
     let config := if sideBySide then withSideBySideDefaultStyle config else config
     -- Consecutive Blueprint blocks form runs that share one column divider.
     let htmlText := if sideBySide then Informal.SideBySideRuns.groupRuns htmlText else htmlText
@@ -3044,6 +3006,22 @@ where
     if statsPage?.isNone && !Informal.Commands.hasStatsPage text then
       let page := cfg.destination / "html-multi" / Informal.Commands.statsPageFolder
       if ← page.isDir then IO.FS.removeDirAll page
+
+    let evidenceDir := cfg.destination / "html-multi"
+    ReplayEvidence.clear evidenceDir
+    let publication ← IO.getEnv Commands.evidenceBuildVar
+    let traversal ← IO.mkRef (none : Option TraverseState)
+    let extraSteps ← match publication with
+      | none => pure extraSteps
+      | some build => do
+        ReplayEvidence.validateBuild build
+        unless accepted?.isSome do
+          throw <| IO.userError "Replay evidence requires a current accepted comparison"
+        let .immediately := cfg.emitHtmlMulti
+          | throw <| IO.userError "Replay evidence requires immediate multi-page output"
+        let capture : BlueprintExtraStep := fun prepared => do
+          if let .multi := prepared.mode then traversal.set (some prepared.state)
+        pure (capture :: extraSteps)
 
     let action : ReaderT ExtensionImpls (BuildLogT IO) Unit := do
       if cfg.emitTeX then
@@ -3061,7 +3039,21 @@ where
           wordCount wcFile cfg.toConfig text
       if pdfOptions.enabled then
         Informal.TeX.Pdf.compile pdfOptions cfg.toConfig
-    Verso.runWithLogger (action.run extensionImpls)
+    let code ← Verso.runWithLogger (action.run extensionImpls)
+    if code == 0 then
+      if let (some build, some accepted) := (publication, accepted?) then
+        let some state ← traversal.get
+          | throw <| IO.userError "Replay evidence requires a completed traversal"
+        let stats ← IO.ofExcept <| TraversalIndex.RenderOverviews.required
+          (α := Stats.ProjectStats) state `stats
+        let receipt ← ReplayEvidence.collect evidenceDir stats (Commands.siteSections state)
+          build accepted comparatorPages
+        validateSources
+        accepted.recheck
+        ReplayEvidence.publish evidenceDir receipt
+      else if ← DeclarationSource.publishing then
+        validateSources
+    return code
 
 /-- Take the replay worker's part of a generator's command line: `--kernel-replay-with <program>`
 names the program that loads the modules and writes the export for the kernel replay (`vbp build`
@@ -3107,7 +3099,23 @@ def comparatorPagesOf (model : RenderModel) (highlight : Bool := true)
     let modules := model.stats.challenges.flatMap fun h => #[h.challengeModule, h.solutionModule]
     Informal.DeclarationSource.prepare (← IO.currentDir) modules
       (logWarning := fun msg => IO.eprintln s!"warning: {msg}")
-  Informal.Commands.challengePages model.stats root codeOf
+  let pages ← Informal.Commands.challengePages model.stats root codeOf
+  let libraries := model.stats.layout.libraryDirs.toList.map fun dir : String => root / dir
+  let path := (root / ".lake/build/lib/lean") :: libraries
+  let path ← if root?.isSome then pure path else pure (path ++ (← searchPathRef.get))
+  for page in pages do
+    let some h := model.stats.challenges.find? (·.name == page.name) | continue
+    if h.unavailable.isSome || h.config.isNone then continue
+    for (mod, file) in [(page.challengeModule, page.challenge), (page.solutionModule, page.solution)] do
+      if file.missing.isSome then throw <| IO.userError s!"Missing comparison source for {mod}"
+      let .same ← Stats.comparisonSourceStatus root path mod file.path file.text
+        | throw <| IO.userError s!"Cannot display a judgment for a different source of {mod}"
+  return pages
+
+private def validateWrittenSources (model : RenderModel) : IO Unit := do
+  let root ← Stats.projectRoot model.stats.layout.projectRoot
+  for c in ← Stats.sourceChangesNow model.stats.builtSources root do
+    throw <| IO.userError s!"Cannot publish {c.place}: {c.text}"
 
 /-- Print the last line about the kernel replay when both checkers accepted a build whose sources
 are not known to be the text shown now (`Informal.Commands.replayBuildSourcesLine?`), after the
@@ -3142,10 +3150,16 @@ def blueprintMain (text : Part Manual)
     (kernelReplay : Bool := false) : IO UInt32 := do
   if let flag :: rest := options then
     if flag == Informal.Stats.replayWorkerFlag then return ← Informal.Stats.replayWorkerMain rest
+  Commands.challengeCodeRef.set #[]
+  if let some build ← IO.getEnv Commands.evidenceBuildVar then ReplayEvidence.validateBuild build
   let options ← takeReplayWorker options
   let (text, model) ← Informal.Resident.apply text model
+  Informal.DeclarationSource.beginBuild model.stats.builtSources
+    (model.nodes.flatMap fun node => node.externalRefs ++ node.proofExternalRefs)
   let (replayFlag, options) := parseKernelReplayFlag options
+  let accepted ← IO.mkRef (none : Option Stats.AcceptedReplay)
   let model ← model.refreshStats (kernelReplay := kernelReplay || replayFlag)
+    (accepted := fun replay => accepted.set (some replay))
   let model := withReproducibleReplay reproducibility options model
   sayReplayBuildSources model
   let comparatorPages ← try comparatorPagesOf model
@@ -3157,10 +3171,12 @@ def blueprintMain (text : Part Manual)
   blueprintMainCore text (model.withExtensions extensionImpls) options config extraSteps pdfOptions
     (reproducibility := reproducibility) (sideBySide := sideBySide)
     (statsPage? := statsPageData? statsPage sidebar?) (comparatorPages := comparatorPages)
-    (sidebar := sidebar?.isSome)
+    (sidebar := sidebar?.isSome) (accepted? := ← accepted.get)
+    (validateSources := validateWrittenSources model)
 
 /-- `blueprintMain` with preview data files and the generator's command-line flags; it adds the
-Project Stats page the same way. -/
+Project Stats page the same way. With `compiled?`, the caller has already refreshed the model
+and supplies the current raw replay, if any, and a final check of the source excerpts. -/
 def blueprintMainWithPreviewData
     (text : Part Manual)
     (options : List String)
@@ -3174,14 +3190,25 @@ def blueprintMainWithPreviewData
     (statsPage : Bool := true)
     (kernelReplay : Bool := false)
     (comparatorCode? : Option (Name → String → Option SubVerso.Highlighting.Highlighted) := none)
-    (projectRoot? : Option System.FilePath := none) :
+    (projectRoot? : Option System.FilePath := none)
+    (compiled? : Option (Option Stats.AcceptedReplay × IO Unit) := none) :
     IO UInt32 := do
   if let flag :: rest := options then
     if flag == Informal.Stats.replayWorkerFlag then return ← Informal.Stats.replayWorkerMain rest
+  Commands.challengeCodeRef.set #[]
+  if let some build ← IO.getEnv Commands.evidenceBuildVar then ReplayEvidence.validateBuild build
   let options ← takeReplayWorker options
   let (text, model) ← Informal.Resident.apply text model
+  Informal.DeclarationSource.beginBuild model.stats.builtSources
+    (model.nodes.flatMap fun node => node.externalRefs ++ node.proofExternalRefs)
   let (replayFlag, options) := parseKernelReplayFlag options
-  let model ← model.refreshStats (kernelReplay := kernelReplay || replayFlag)
+  -- A compiled-code site has already refreshed its model and run its own replay at its root.
+  let accepted ← IO.mkRef (compiled?.bind (·.1))
+  let model ← match compiled? with
+    | some _ => pure model
+    | none =>
+      model.refreshStats (kernelReplay := kernelReplay || replayFlag)
+        (accepted := fun replay => accepted.set (some replay))
   let model := withReproducibleReplay reproducibility options model
   sayReplayBuildSources model
   -- a generator that highlights the code itself gives `comparatorCode?`; others take Lake's
@@ -3208,6 +3235,7 @@ def blueprintMainWithPreviewData
     (extraSteps := extraSteps) (pdfOptions := pdfOptions)
     (previewConfig? := some externalMarkupConfig) (reproducibility := reproducibility)
     (sideBySide := sideBySide) (statsPage? := statsPageData? statsPage sidebar?)
-    (comparatorPages := comparatorPages) (sidebar := sidebar?.isSome)
+    (comparatorPages := comparatorPages) (sidebar := sidebar?.isSome) (accepted? := ← accepted.get)
+    (validateSources := (compiled?.map (·.2)).getD (validateWrittenSources model))
 
 end Informal.PreviewManifest

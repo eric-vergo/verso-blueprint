@@ -1940,7 +1940,7 @@ def codeAssetBundle : Informal.Commands.BlueprintAssetBundle :=
 def blockAssetBundle : Informal.Commands.BlueprintAssetBundle :=
   Informal.Commands.previewPanelInlinePreviewAssetBundle
     (cssExtras := [css, Informal.StyleSwitcher.css, sideBySideCss, nodeViewCss,
-      Verso.Genre.Manual.docstringStyle])
+      include_str "../../../../static-web/math.css", Verso.Genre.Manual.docstringStyle])
     (jsAfter := [Informal.Macros.blueprintMathJs, Informal.StyleSwitcher.jsInteractive, sideBySideJs])
 
 def codeCssAssets : List String :=

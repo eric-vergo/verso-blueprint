@@ -551,19 +551,23 @@ the signature-and-docstring row of the Lean code panel.
 private def renderDeclarationSourcePartsWith [Monad m] [MonadLiftT IO m]
     (renderHtml : ExternalDeclRenderedHtml → m String)
     (externalDecls : Array Data.ExternalRef) (getDeclHref : Name → Option String)
-    (getDeclAnchorAttrs : Data.ExternalRef → Array (String × String)) :
-    m (Array Output.Html) := do
+    (getDeclAnchorAttrs : Data.ExternalRef → Array (String × String))
+    (cards : Bool := true) : m (Array Output.Html) := do
   let mut seen : Array (Name × Nat) := #[]
   let mut parts : Array Output.Html := #[]
   for decl in externalDecls do
     let item := linkedExternalDecl getDeclHref getDeclAnchorAttrs decl
-    match ← (DeclarationSource.find? decl : IO _) with
+    let (source?, why?) ← (if cards then DeclarationSource.lookup decl else pure (none, none) : IO _)
+    match source? with
     | some src =>
       let key := (decl.provenance.moduleName?.getD .anonymous, src.index)
       unless seen.contains key do
         seen := seen.push key
         parts := parts.push (← renderDeclarationSourceCardWith renderHtml item src)
     | none =>
+      if let some why := why? then
+        let message := s!"Source unavailable for {decl.canonical} because {why}."
+        parts := parts.push (.element "p" #[] (.text message))
       -- the signature rows, with the editor link the highlighted card has in its heading
       let rows ← renderExternalDeclRowsWith (externalDeclRenderedWith renderHtml) #[item]
       parts := parts.push (.seq #[renderLeanJumpLinks #[decl], renderExternalDeclList rows])
@@ -580,10 +584,17 @@ def renderDeclarationSourceColumn [Monad m] [MonadLiftT IO m]
 render a declaration's source (one block per line, wrapped lines indented beyond the line's own
 indentation), with its hovers in the page's hover table. Every line is shown, comments and
 docstrings included, as the file has it (blank lines at its end aside); proof states and messages
-are left out (`DeclarationSource.leaves`). -/
+are left out (`DeclarationSource.leaves`). With `exactText`, keep all whitespace, including
+terminal blank lines, in a single preformatted block. -/
 def renderSourceWithPageHovers [Monad m] (code : SubVerso.Highlighting.Highlighted)
-    (cls : String := "") :
+    (cls : String := "") (exactText : Bool := false) :
     Verso.Doc.Html.HtmlT Verso.Genre.Manual m Output.Html := do
+  if exactText then
+    -- The HTML parser folds literal CR and CRLF into LF. Character references keep both.
+    let rendered := renderHighlightedTemplate #[.seq (DeclarationSource.leaves code)] fun htmls =>
+      .element "pre" #[] (.element "code" #[("class", s!"hl lean block bp_decl_source_code {cls}")]
+        (htmls[0]?.getD .empty))
+    return .raw ((← renderedHtmlWithPageHovers rendered).replace "\r" "&#13;")
   let lines := DeclarationSource.lines (DeclarationSource.trimEnd (DeclarationSource.leaves code))
   let indents := lines.map DeclarationSource.lineIndent
   let rendered := renderHighlightedTemplate (lines.map SubVerso.Highlighting.Highlighted.seq)
@@ -606,14 +617,14 @@ def renderDeclarationSourcePartsWithCacheHovers
     (externalDecls : Array Data.ExternalRef)
     (hoverState : Verso.Code.Hover.State Output.Html)
     (getDeclHref : Name → Option String := fun _ => none) :
-    IO (Array Output.Html × Verso.Code.Hover.State Output.Html) :=
+    IO (Array Output.Html × Verso.Code.Hover.State Output.Html) := do
   let register (payload : ExternalDeclHoverPayload) :
       StateT (Verso.Code.Hover.State Output.Html) IO Nat :=
     modifyGet fun st =>
       let (id, dedup) := st.dedup.insert (.raw payload.html)
       (id, { st with dedup })
   (renderDeclarationSourcePartsWith (renderedHtmlWithHoverTable register) externalDecls
-    getDeclHref (fun _ => #[])).run hoverState
+    getDeclHref (fun _ => #[]) (cards := ← DeclarationSource.cardsRequested)).run hoverState
 
 end ExternalCode
 end Informal

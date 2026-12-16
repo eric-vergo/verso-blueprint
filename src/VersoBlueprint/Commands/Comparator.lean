@@ -151,6 +151,7 @@ The challenge module's code, when it is the file's text, is recorded for the hea
 def challengePages (stats : ProjectStats) (root : System.FilePath)
     (codeOf : Name → String → Option SubVerso.Highlighting.Highlighted := fun _ _ => none) :
     IO (Array ChallengePageData) := do
+  challengeCodeRef.set #[]
   let ciRun ← ciRunHref?
   stats.challenges.mapM fun h => do
     let folder := ComparatorLayout.folderOf h.name
@@ -207,6 +208,7 @@ def fileCode (file : ComparatorFile) (mod : Name)
 def fileSectionHtml {m : Type → Type} [Monad m] [MonadLiftT IO m] (title : String) (file : ComparatorFile)
     (lean? : Option (Name × Option SubVerso.Highlighting.Highlighted)) (id : String) :
     Verso.Doc.Html.HtmlT Verso.Genre.Manual m Output.Html := do
+  let evidence ← (IO.getEnv evidenceBuildVar : IO _)
   let pathHtml : Output.Html := match file.href with
     | some href => .seq #[
         .element "a" #[("href", href), ("class", "bp_comparator_source_link")] (.element "code" #[] (txt file.path)),
@@ -216,7 +218,13 @@ def fileSectionHtml {m : Type → Type} [Monad m] [MonadLiftT IO m] (title : Str
     | some why, _ => pure (el "p" "bp_comparator_missing" (txt s!"The file cannot be shown: {why}."))
     | Option.none, some (mod, supplied) => do
       let (code, full) ← (fileCode file mod supplied : IO _)
+      let (code, full) := if evidence.isSome && code.toString != file.text then
+          (Informal.CodeSite.Highlight.highlightPlain file.text, false)
+        else (code, full)
+      if evidence.isSome && code.toString != file.text then
+        liftM (m := IO) <| throw <| IO.userError s!"Cannot display exact text of {file.path}"
       let rendered ← Informal.ExternalCode.renderSourceWithPageHovers code "bp_comparator_source"
+        (exactText := evidence.isSome)
       -- every token with a hover is reachable by the keyboard: the page's hovers open on focus
       let rendered := match rendered with
         | .raw html =>
@@ -226,11 +234,16 @@ def fileSectionHtml {m : Type → Type} [Monad m] [MonadLiftT IO m] (title : Str
         if full then .empty else el "p" "bp_comparator_plain_note" (txt plainHighlightText),
         el "div" "bp_comparator_code" rendered]
     | Option.none, Option.none =>
-      pure (el "pre" "bp_comparator_config" (.element "code" #[] (txt file.text)))
+      let content : Output.Html := if evidence.isSome then
+          .raw ((txt file.text).render.replace "\r" "&#13;")
+        else txt file.text
+      pure (el "pre" "bp_comparator_config" (.element "code" #[] content))
   pure <| el "section" "bp_comparator_file" (.seq #[
       el "h2" "bp_comparator_file_title" (txt title),
       el "p" "bp_comparator_file_path" pathHtml,
-      body]) #[("id", id), ("data-bp-own-target", "")]
+      body]) (#[("id", id)] ++
+        (if evidence.isSome then #[("data-bp-source-sha256", Informal.Sha256.hexOfString file.text)]
+         else #[]) ++ #[("data-bp-own-target", "")])
 
 /-- The links of a challenge's page: the dependency graph's node of each judged theorem, the
 Project Stats page, and the run that built the site. -/
@@ -310,7 +323,7 @@ def comparatorIndexHtml (view : StatsPageView) : Output.Html :=
           let name := theoremNameHtml t.name
           el "li" s!"bp_comparator_verdict {standing.scopeClass}" (.seq #[
             match challengeSectionHref? view h.name challengeFileId with
-            | some href => .element "a" #[("class", "bp_stats_theorem_name_link"), ("href", href)] name
+            | some href => comparisonLink view.evidenceBuild false h t token href
             | Option.none => name,
             txt " ",
             verdictPill view.page.meaningHref token words t.conditionsMet])

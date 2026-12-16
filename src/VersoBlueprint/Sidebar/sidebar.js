@@ -1,6 +1,6 @@
 /*
  * Released under Apache 2.0 license as described in the file LICENSE.
- * Authors: Eric Vergo, Claude (Anthropic)
+ * Authors: Eric Vergo, Claude (Anthropic), GPT-6.3 Astra (OpenAI)
  */
 
 /*
@@ -14,10 +14,11 @@
  * "bp-sidebar-pending" (set by an inline head script) keeps Verso's list out of
  * sight. Each row with entries below it has a disclosure button
  * (aria-expanded, aria-controls) out of the Tab order; the title is a link and
- * the row's one Tab stop. By default parts are open, and so is every entry
+ * the row's one Tab stop. It exposes the same disclosure state and the arrow keys.
+ * By default parts are open, and so is every entry
  * above the current page; the rows the reader opens or closes, and the
  * sidebar's scroll position, are kept for the site in sessionStorage under
- * "verso-blueprint-sidebar-tree" and "verso-blueprint-sidebar-scroll". On a
+ * keys ending in the normalized address of the site’s home page. On a
  * row, Right and Left open and close it (or move into it and to the row above
  * it), Up and Down move between the rows that can be seen, Home and End to the
  * ends. Without the outline, the current chapter's sections are nested under
@@ -34,7 +35,6 @@
  */
 (function () {
   const themeKey = "verso-theme";
-  const treeStateKey = "verso-blueprint-sidebar-tree";
 
   function readConfig() {
     const node = document.getElementById("verso-blueprint-sidebar-config");
@@ -281,7 +281,6 @@
   // The outline as a tree --------------------------------------------------
 
   const outlineFile = "blueprint-sidebar-outline.js";
-  const scrollKey = "verso-blueprint-sidebar-scroll";
   const pendingClass = "bp-sidebar-pending";
 
   function readOutline() {
@@ -352,6 +351,14 @@
     return null;
   }
 
+  function fragment(url) {
+    try {
+      return decodeURIComponent(url.hash.slice(1));
+    } catch (_err) {
+      return null;
+    }
+  }
+
   // The entries above and at the current place: the entry whose page this is, else (on a page
   // that holds several entries, as a single-page site does) the entry the address's fragment
   // names, else none.
@@ -363,10 +370,11 @@
       return url !== null && pageKey(url) === here;
     });
     if (byPage) return byPage;
-    if (!window.location.hash) return [];
+    const id = fragment(window.location);
+    if (!id) return [];
     return chainTo(entries, function (entry) {
       const url = resolve(entry.href);
-      return url !== null && url.hash === window.location.hash && pageKey(url) === here;
+      return url !== null && pageKey(url) === here && fragment(url) === id;
     }) || [];
   }
 
@@ -377,10 +385,18 @@
     });
   }
 
-  function buildTree(outline) {
+  function markCurrent(row, link, className, current) {
+    row.classList.toggle(className, current);
+    if (current) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+
+  function buildTree(outline, home, toc) {
+    const homeLink = home.querySelector("a");
+    const treeStateKey = "verso-blueprint-sidebar-tree:" + pageKey(homeLink);
     const saved = readStored(treeStateKey);
-    const chain = currentChain(outline.entries);
-    const current = chain.length > 0 ? chain[chain.length - 1] : null;
+    const rows = new Map();
+    let current = null;
     let groupCount = 0;
     const root = element("ul", "bp_tree");
 
@@ -388,6 +404,8 @@
       const button = item.querySelector(":scope > .bp_tree_row > .bp_tree_toggle");
       const group = item.querySelector(":scope > .bp_tree_group");
       if (!button || !group) return;
+      const link = item.querySelector(":scope > .bp_tree_row > .bp_tree_link");
+      link.setAttribute("aria-expanded", open ? "true" : "false");
       button.setAttribute("aria-expanded", open ? "true" : "false");
       group.hidden = !open;
     }
@@ -421,10 +439,7 @@
       // The title as Verso's table of contents has it, node by node, from this site's own data.
       appendTitle(title, entry.title, null);
       link.appendChild(title);
-      if (entry === current) {
-        row.classList.add("bp_tree_current");
-        link.setAttribute("aria-current", "page");
-      }
+      rows.set(entry, {item, row, link});
       if (children.length === 0) {
         row.appendChild(element("span", "bp_tree_toggle_space"));
         row.appendChild(link);
@@ -437,6 +452,9 @@
       // one stop per row for Tab: the row's link; the arrow keys open and close the row
       button.tabIndex = -1;
       button.setAttribute("aria-controls", groupId);
+      link.setAttribute("aria-controls", groupId);
+      link.setAttribute("aria-keyshortcuts", "ArrowRight ArrowLeft");
+      link.setAttribute("aria-description", "Right arrow to expand, Left arrow to collapse.");
       button.setAttribute("aria-label", (title.textContent || "").trim());
       row.appendChild(button);
       row.appendChild(link);
@@ -452,7 +470,6 @@
       const key = entry.href || "";
       let open = !!entry.part;
       if (Object.prototype.hasOwnProperty.call(saved, key)) open = saved[key] === true;
-      if (chain.indexOf(entry) >= 0) open = true;
       setOpen(item, open);
       button.addEventListener("click", function (event) {
         event.preventDefault();
@@ -477,6 +494,27 @@
         root.appendChild(rule);
       }
       root.appendChild(itemFor(entry, 0));
+    });
+
+    // A fragment change keeps the live rows, focus and unrelated disclosure choices.
+    // Revealing the active path does not overwrite the reader's stored preferences.
+    function selectCurrent() {
+      const chain = currentChain(outline.entries);
+      const next = chain.length ? rows.get(chain[chain.length - 1]) : null;
+      markCurrent(home, homeLink, "bp_sidebar_current",
+        !next && pageKey(homeLink) === pageKey(window.location));
+      if (current === next) return;
+      if (current) markCurrent(current.row, current.link, "bp_tree_current", false);
+      current = next;
+      if (current) {
+        chain.forEach(entry => setOpen(rows.get(entry).item, true));
+        markCurrent(current.row, current.link, "bp_tree_current", true);
+      }
+    }
+    selectCurrent();
+    window.addEventListener("hashchange", function () {
+      selectCurrent();
+      revealCurrent(toc);
     });
 
     // Keys on a row's link: Right opens the row (or moves into it), Left closes it (or moves to
@@ -541,14 +579,14 @@
   }
 
   // Keep the sidebar where the reader left it when they move to another page of the site.
-  function keepScroll(toc) {
+  function keepScroll(toc, scrollKey) {
     window.addEventListener("pagehide", function () {
       const box = scrollBox(toc);
       if (box) writeStored(scrollKey, { top: box.scrollTop });
     });
   }
 
-  function restoreScroll(toc) {
+  function restoreScroll(toc, scrollKey) {
     const top = readStored(scrollKey).top;
     const box = scrollBox(toc);
     if (box && typeof top === "number") box.scrollTop = top;
@@ -573,7 +611,7 @@
     const row = element("tr", "bp_sidebar_tree_row");
     const cell = element("td");
     cell.colSpan = 2;
-    cell.appendChild(buildTree(outline));
+    cell.appendChild(buildTree(outline, home, toc));
     row.appendChild(cell);
     body.insertBefore(row, home.nextSibling);
     body.insertBefore(ruleRow(), row);
@@ -639,7 +677,6 @@
     const book = toc.querySelector(".split-toc.book table");
     adoptControls(installFoot(toc));
     trackHeader();
-    keepScroll(toc);
     if (!book) {
       root.classList.remove(pendingClass);
       return;
@@ -651,10 +688,8 @@
     cell.colSpan = 2;
     const link = element("a", "", config.homeLabel || "Blueprint Home");
     link.href = homeLink ? homeLink.getAttribute("href") || "./" : "./";
-    if (pageKey(link) === pageKey(window.location)) {
-      home.classList.add("bp_sidebar_current");
-      link.setAttribute("aria-current", "page");
-    }
+    const scrollKey = "verso-blueprint-sidebar-scroll:" + pageKey(link);
+    keepScroll(toc, scrollKey);
     cell.appendChild(link);
     home.appendChild(cell);
     body.insertBefore(home, body.firstChild);
@@ -681,6 +716,7 @@
       if (outline) {
         installTree(toc, body, home, outline);
       } else {
+        markCurrent(home, link, "bp_sidebar_current", pageKey(link) === pageKey(window.location));
         const firstUnnumbered = body.querySelector("tr.unnumbered:not(.bp_sidebar_link)");
         if (firstUnnumbered) body.insertBefore(ruleRow(), firstUnnumbered);
         nestSections(toc, body);
@@ -688,7 +724,7 @@
         titleCutEntries(body);
       }
       root.classList.remove(pendingClass);
-      restoreScroll(toc);
+      restoreScroll(toc, scrollKey);
       revealCurrent(toc);
     });
   }

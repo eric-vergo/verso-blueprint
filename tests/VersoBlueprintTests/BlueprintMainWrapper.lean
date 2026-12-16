@@ -38,7 +38,7 @@ Addition.
   let jsFiles := cfg.toHtmlConfig.toHtmlAssets.extraJsFiles.toArray.map (·.filename)
   let cssFiles := cfg.toHtmlConfig.toHtmlAssets.extraCssFiles.toArray.map (·.filename)
   jsFiles.contains "popper.min.js" &&
-    jsFiles.contains "tippy-bundle.umd.min.js" &&
+    jsFiles.contains "tippy.umd.min.js" &&
     cssFiles.contains "tippy-border.css"
 
 /-- info: true -/

@@ -18,6 +18,7 @@ import VersoBlueprint.Graph
 import VersoBlueprint.Informal.Block.Store
 import VersoBlueprint.Informal.ExternalCode
 import VersoBlueprint.Lib.ExtensionDecode
+import VersoBlueprint.Lib.Sha256
 import VersoBlueprint.Meaning
 import VersoBlueprint.RepoFile
 import VersoBlueprint.ReplayView
@@ -135,6 +136,8 @@ structure StatsPageView where
   sourceChanged : Array Name := #[]
   /-- The address of each challenge's page, by the challenge's name. -/
   challengeHrefs : Array (String × String) := #[]
+  /-- Publication builds mark each rendered judgment with a fresh build identifier. -/
+  evidenceBuild : Option String := none
   /-- The license file in the project's repository at the commit the site is built from, when the
   repository is on GitHub and tracks the file (`resolveLinks`). -/
   licenseHref : Option String := none
@@ -723,7 +726,27 @@ def headlineStanding (replay? : Option Replay.Result) (_headline : Headline)
     (t : HeadlineTheorem) : Replay.Standing :=
   Replay.provedStanding replay? #[t.name]
 
-private def headlineTheoremHtml (view : StatsPageView) (h : Headline) (t : HeadlineTheorem) :
+/-- The caller's fresh build identifier for a publication with replay evidence. -/
+def evidenceBuildVar : String := DeclarationSource.evidenceBuildVar
+
+/-- A stable anchor for one comparison on the stats page or on its challenge page. -/
+def comparisonAnchor (summary : Bool) (h : Headline) (t : HeadlineTheorem) : String :=
+  let tag := if summary then "bp-headline-" else "bp-result-"
+  tag ++ Sha256.hexOfString ("\n".intercalate
+    [h.name, h.challengeModule.toString, h.solutionModule.toString, NameJson.encode t.name])
+
+/-- The link on a theorem's name. In a publication it identifies the exact judgment and build. -/
+def comparisonLink (build? : Option String) (summary : Bool) (h : Headline)
+    (t : HeadlineTheorem) (token href : String) : Output.Html :=
+  let attrs := #[("class", "bp_stats_theorem_name_link"), ("href", href)]
+  let extra := match build? with
+    | some build => #[("id", comparisonAnchor summary h t), ("data-bp-build", build),
+        ("data-bp-result", token)]
+    | Option.none => #[]
+  .element "a" (attrs ++ extra) (theoremNameHtml t.name)
+
+private def headlineTheoremHtml (view : StatsPageView) (summary : Bool) (h : Headline)
+    (t : HeadlineTheorem) :
     Output.Html :=
   let replay? := view.stats.replay
   let standing := headlineStanding replay? h t
@@ -737,7 +760,6 @@ private def headlineTheoremHtml (view : StatsPageView) (h : Headline) (t : Headl
   -- the theorem is proved is in the accepted scope
   let scope := if standing.isAccepted && token != "proved" then StatusColors.replayNoneClass
     else standing.scopeClass
-  let name := theoremNameHtml t.name
   let statement : Output.Html :=
     match view.statementCode.find? (·.1 == (h.name, t.name)) with
     | some (_, html) => el "div" "bp_stats_statement bp_stats_statement_code" html
@@ -745,8 +767,8 @@ private def headlineTheoremHtml (view : StatsPageView) (h : Headline) (t : Headl
   el "div" s!"bp_stats_theorem {scope}" (.seq #[
     el "div" "bp_stats_theorem_head" (.seq #[
       match challengeSectionHref? view h.name challengeFileId with
-      | some href => .element "a" #[("class", "bp_stats_theorem_name_link"), ("href", href)] name
-      | Option.none => name,
+      | some href => comparisonLink view.evidenceBuild summary h t token href
+      | Option.none => theoremNameHtml t.name,
       verdictPill view.page.meaningHref token verdict t.conditionsMet,
       theoremNodeHtml view t]),
     replayNote,
@@ -813,7 +835,7 @@ def challengeBandHtml (view : StatsPageView) (h : Headline) (several : Bool)
         commaList (h.definitions.map fun d =>
           .seq #[code d.name.toString, txt s!" ({definitionVerdict d.solution})"])])
     let theorems : Output.Html :=
-      if !h.theorems.isEmpty then .seq (h.theorems.map (headlineTheoremHtml view h))
+      if !h.theorems.isEmpty then .seq (h.theorems.map (headlineTheoremHtml view pageLink h))
       -- a challenge that could not be read states nothing either way
       else if h.unavailable.isSome then .empty
       else el "p" "bp_stats_headline_unavailable" (txt "The challenge states no theorem.")
@@ -1452,7 +1474,8 @@ def StatsPageView.resolveLinks {m : Type → Type} [Monad m] [MonadLiftT IO m] (
       let code := built.getD (Informal.CodeSite.Highlight.highlightPlain t.statement)
       let rendered ← Informal.ExternalCode.renderSourceWithPageHovers code "bp_stats_statement_source"
       statementCode := statementCode.push ((h.name, t.name), rendered)
-  return { view with licenseHref, statementCode }
+  let evidenceBuild ← (IO.getEnv evidenceBuildVar : IO _)
+  return { view with licenseHref, statementCode, evidenceBuild }
 
 /-! ## The block and the page -/
 

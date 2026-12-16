@@ -1676,12 +1676,13 @@ layout on:
   toggles are hidden; a node with Lean proofs but no prose proof keeps
   "Lean proof [show]". Opening and closing animate the height, a second press
   reverses a running animation, and `prefers-reduced-motion` makes the change
-  immediate. A link into a proof opens it. Without scripts each proof keeps its
-  own native toggle.
+  immediate. A link into a proof opens it, even when you follow the same link
+  again after folding the proof. Without scripts each proof keeps its own
+  native toggle.
 - The look is set by CSS custom properties a project stylesheet can override
   on `:root`: `--bp-sbs-column-gap` (2.25rem), `--bp-sbs-divider-width` (1px),
   `--bp-sbs-divider-color` (the soft border colour), `--bp-sbs-node-gap`
-  (space between the nodes of a run, and so between their dividers, 3.25rem), `--bp-sbs-run-margin` (around a
+  (space between the nodes of a run, and so between their dividers, 2.25rem), `--bp-sbs-run-margin` (around a
   run, 1.5rem), `--bp-sbs-target-surface` and `--bp-sbs-target-bleed` (the
   tint of a linked node), `--bp-sbs-proof-duration` (200ms, the length of every
   opening and closing, long proofs included) and `--bp-sbs-proof-easing`.
@@ -1721,17 +1722,15 @@ layout on:
   on GitHub) and, where it is shown, the "Lean proof [show]" toggle form a
   caption row below it.
   Long lines wrap with a hanging indent of four columns beyond their own
-  indentation, without horizontal scrolling.
-- `sbs` ("side by side") becomes the site's default style in the style
-  switcher; choosing another style stacks the two columns. Nodes also stack
-  when their container is narrower than about 760 pixels, and when printing;
-  stacked nodes have no column divider.
-- Typography of the `sbs` style: one serif text face for reading text (chapter
-  prose, node headings, statements and proofs), by default the KaTeX text face
-  so that text and formulas match, with upright statements (italics are left to
-  emphasis and the "Proof" caption); Verso's structure face for navigation and
-  controls; a monospace face for code. The faces are CSS variables a project
-  stylesheet can set: `--bp-sbs-text-font-family`, `--bp-sbs-code-font-family`
+  indentation, capped at 35% of the column width.
+- `sbs` ("side by side") becomes the site's default style. Choosing another
+  style stacks the two columns. Nodes also stack when printing, when their
+  container is at most 760 pixels wide, or when it is narrower than 47.5rem.
+  This gives large text more room. Stacked nodes have no column divider.
+- The Proposition layout uses the structure face for statements and proofs,
+  a serif face for chapter prose, and monospace for Lean. A project can set
+  the text and code faces and the text size with CSS variables in its
+  stylesheet: `--bp-sbs-text-font-family`, `--bp-sbs-code-font-family`
   (and `--bp-sbs-text-size`). Every page of the site uses the wide content
   area, with running text (paragraphs, lists, definition lists, block quotes)
   and section headings kept to a readable measure (`--bp-sbs-measure`, 48rem)
@@ -1741,11 +1740,73 @@ layout on:
 - Display formulas wider than the left column are set smaller to fit (down to
   70%); wider ones scroll inside the column.
 
+#### A figure beside a proof
+
+For a site that uses PILean figures, put an inline static figure first in
+the proof. Follow it with a paragraph. For example, suppose the site has
+registered `Pictures.bisector`, an illustration of a perpendicular bisector,
+and the statement has the label `equal_distances`. Write this block directly
+after the statement.
+
+```text
+::::proof "equal_distances"
+:::figure Pictures.bisector (inline := true) (alt := "The bisector crosses AB at its midpoint.")
+Reflection exchanges A and B.
+:::
+
+Reflection fixes every point on the bisector and preserves distances.
+Thus each such point has the same distance from A and B.
+::::
+```
+
+At a proof column width of 34rem or more, the picture and its caption sit
+to the left of the paragraph. Further paragraphs and display equations use
+the full column. In a narrow column the picture comes first, then the text.
+A standalone inline figure sits beside its own caption when there is room.
+It stays separate from nearby proofs. Animations and explorers keep their
+own layout. Placement does not change a picture's verification status.
+
+Press Tab to reach the proof control and Enter or Space to toggle it.
+With the page script, a wide equation that needs scrolling also gets a Tab
+stop. Use the arrow keys to read across it. The proof controls respect
+reduced motion. Browsers that support `::details-content` print the prose
+and Lean proofs even when folded, without changing the screen controls.
+
+#### Declaration source checks
+
 Declaration sources come from SubVerso's per-module highlighted JSON. Before
 rendering, the generator runs `lake build +<Module>:highlighted` once for every
 workspace module that declares a referenced declaration; Lake caches the result
 per module, so only changed modules are highlighted again. The first build of a
 large project can take a while: highlighting re-elaborates each such module.
+
+On each request, including a resident rebuild, the generator asks Lake for the
+highlighted modules. If the command fails, the generator discards the whole
+batch. A successful request can reuse a module's declaration index when the
+JSON is identical. The generator checks the current file against the source
+hash captured at elaboration and compares the highlighted text with that file.
+Both comparisons normalize Windows line endings. It also checks the declaration
+name, file and range. An unnamed command such as an anonymous instance needs
+the name and range recorded during elaboration and an exact command range.
+
+A preview keeps the signature and gives the reason when it cannot show the
+source. Fix the reported problem and build again. For a side-by-side site,
+enable `sideBySide := true` in the generator and use this command to prepare
+the publication output.
+
+```sh
+VERSO_BLUEPRINT_PUBLICATION=1 lake exe vbp build
+```
+
+Use a fresh output folder and publish only after a successful exit. With this
+setting, a missing or unverified workspace declaration source fails the build.
+A reference to a dependency still gets its signature row. This check applies
+to side-by-side declaration cards from SubVerso. The separate generator for
+sites from compiled-code data supplies its own excerpts and checks their
+sources and build records in publication mode. The source checks alone give
+no replay guarantee. A [publication with replay evidence](./REPLAY_EVIDENCE.md)
+enables them automatically and rejects a conflicting
+`VERSO_BLUEPRINT_PUBLICATION=0`.
 
 ### Page layout
 
@@ -1849,8 +1910,11 @@ file explorer's:
   any.
 - The rows a reader opens or closes, and how far the sidebar is scrolled, stay
   so while they move through the site (in the browser's session storage, under
-  the keys `verso-blueprint-sidebar-tree` and `verso-blueprint-sidebar-scroll`);
-  the sidebar scrolls only when the current row would otherwise be out of view.
+  keys that start with `verso-blueprint-sidebar-tree:` and
+  `verso-blueprint-sidebar-scroll:`). Each key ends with the site's home
+  address, with a trailing slash and no `index.html`, query or fragment.
+  Two sites on one host keep separate settings. The sidebar scrolls only
+  when the current row would otherwise be out of view.
   Without storage the defaults apply.
 - Pages after the last part (or, without parts, after the last numbered
   chapter), such as Project Stats, stand at the top level after a separator.
@@ -4032,7 +4096,7 @@ input, one per line:
 
 - `build`: rebuild what changed since the last build;
 - `build --full`: let Lake build the generator's imports and load them again,
-  whatever changed;
+  provided the workspace configuration is unchanged;
 - `prepare <chapter>` (a module name or source path): elaborate that chapter
   now, so that its first rebuild does not pay for importing its imports;
 - `quit`, or the end of the input: end the session.
@@ -4057,14 +4121,20 @@ generators that call `blueprintMain` or `blueprintMainWithPreviewData` need no
 change). The output is byte-identical to a `vbp build` of the same sources.
 Anything else (a Lean module, the root, the generator file, a changed import)
 goes through Lake, as `vbp build` does, and the session loads the result. A
-change of `lakefile.*`, `lake-manifest.json`, `lean-toolchain` or
-`.lake/package-overrides.json` ends the session with
-`vbp resident: restart (<file> changed)` and exit code 3: start a new one.
+change to the workspace manifest, `lean-toolchain`, the package overrides
+or a local package configuration ends the session with
+`vbp resident: restart (<file> changed)` and exit code 3. For each local TOML
+configuration the session also watches the corresponding Lean file, even
+when absent. For example, if you add `lakefile.lean` beside `lakefile.toml`,
+Lake selects the Lean file by default on reopening. Start a new session
+even if the request was `build --full` or the preceding build failed.
 
 The session does not rewrite the `.olean` of a chapter it elaborated
 in-process; the next Lake build (in the session or a plain `vbp build`)
 rebuilds it as usual. A session holds the project's environment and up to two
 chapter environments in memory: on a Mathlib-based project, several GB.
+The session reuses formula layouts within each request. It discards the layouts
+and failed layout results at the end of the request, including after an error.
 Native code comes from the `vbp` executable itself, which links
 VersoBlueprint and its dependencies; other precompiled libraries named by
 Lake's setup for the generator are loaded as `lake lean` loads them.

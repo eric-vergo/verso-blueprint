@@ -43,6 +43,14 @@ Lean 4.35 line; those commits are all contained in `v4.36.0`.
   (`scripts/check_project_template_standalone.py` builds such a copy; the local
   run of `./scripts/run-lean-tests.sh` includes it).
 
+**Publishing a side-by-side site.** Enable `sideBySide := true` in the generator
+and run `VERSO_BLUEPRINT_PUBLICATION=1 lake exe vbp build`. Publish the new
+output only on exit status zero. A local preview explains why it omits a
+workspace declaration's source. Publication fails if that source cannot be
+verified. This switch alone does not require a replay or produce evidence.
+A [replay evidence build](./doc/REPLAY_EVIDENCE.md) enables the source checks
+automatically. See [the source checks](./doc/MANUAL.md#declaration-source-checks).
+
 **What the kernel replay covers.** When a site is generated, the kernel replay
 checks each Lean declaration that a node of the site refers to (the
 declarations it links to and those of its Lean code blocks) and each theorem
@@ -70,7 +78,8 @@ runs as the user can write it, and building a project runs the project's own
 code as the user. To build a project you do not trust without the record, set
 `VERSO_BLUEPRINT_KERNEL_REPLAY_RECORD` to the empty string; both checkers then
 run on every build. [doc/MANUAL.md](./doc/MANUAL.md) ("Kernel replay") gives
-the details.
+the details. For a publication job, see [Checking a publication](./doc/REPLAY_EVIDENCE.md)
+for the build identifier, evidence file and verification command.
 
 The changes are written to be offered upstream: they are separate commits in
 upstream's style, with tests in the repository's Lean, harness and browser
