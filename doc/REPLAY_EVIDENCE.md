@@ -111,3 +111,20 @@ built from its recorded inputs.
 Replay checks selected compiled declarations and their dependencies. It
 does not establish the meaning of a statement or replace a separate
 sandboxed source comparison.
+
+## Testing the publication path
+
+From the package root with the dependencies available, run
+
+```sh
+lake build vbp subverso-extract-mod
+lake env bash tests/integration/check_declaration_source.sh
+lake env bash tests/integration/check_replay_evidence.sh
+python3 -I -B tests/harness/test_replay_evidence.py
+```
+
+The replay test uses the installed checkers and builds a small local project
+with one challenge, then two. Its Lake project deliberately lacks the
+highlighting facet. Expect a warning and syntax-only display. The test checks
+that the displayed code retains the input bytes and that changing any
+authenticated page causes rejection.

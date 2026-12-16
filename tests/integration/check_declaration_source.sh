@@ -2,7 +2,7 @@
 # Released under Apache 2.0 license as described in the file LICENSE.
 # Authors: Eric Vergo, GPT-6.3 Astra (OpenAI)
 # Run from the package root under lake env after building subverso-extract-mod
-# and VersoBlueprint.DeclarationSource.
+# and VersoBlueprint.Informal.ExternalCode.
 
 set -euo pipefail
 fixture="$(mktemp -d)"

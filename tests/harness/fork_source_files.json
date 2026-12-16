@@ -123,6 +123,7 @@
     "tests/harness/test_project_template_pin.py",
     "tests/harness/test_replay_evidence.py",
     "tests/integration/check_declaration_source.sh",
+    "tests/integration/check_replay_evidence.sh",
     "tests/integration/check_resident_requests.py",
     "tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/Motion.lean",
     "tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/ReadingAids.lean",
