@@ -52,6 +52,8 @@ private def checkFinder (dir : System.FilePath) : IO Unit := do
   reject (html.replace tag (embedded "not JSON")) "malformed embedded data"
   reject (html.replace tag (embedded "[]")) "non-object embedded data"
   reject (legacy.replace js "other script") "unknown inline script"
+  reject (legacy.replace "</body></html>" "") "truncated embedded page"
+  reject (legacy.replace "</head><body>" "") "missing embedded page body"
   reject (legacy ++ legacy) "duplicate embedded data"
   IO.FS.writeFile asset "other script"
   reject html "wrong external script"

@@ -55,14 +55,18 @@ private def hasFinderScript (html : String) : Bool :=
     let script := (part.splitOn "</script>").headD ""
     script.contains "window.xref" || script.contains "find.js"
 
-/-- Match the head emitted by Verso. The base resolves both the script and its JSON at the root. -/
+/-- Check the page boundaries around a single finder script in the document head. -/
+private def isFinderPage (before after : String) : Bool :=
+  before.startsWith "<!DOCTYPE html><html><head>" && !before.contains "</head>" &&
+    after.contains "</head><body>" && after.endsWith "</body></html>" &&
+    !hasFinderScript before && !hasFinderScript after
+
+/-- The external finder ends the head. The base resolves both assets at the site root. -/
 private def hasExternalFinder (html : String) : Bool := Id.run do
   let [before, after] := html.splitOn externalFinderTag | return false
   let [head, assets] := before.splitOn "<base href=\"./../\"/>" | return false
-  return head.startsWith "<!DOCTYPE html><html><head>" && after.startsWith "</head><body>" &&
-    after.endsWith "</body></html>" &&
-    !head.contains "<base " && !assets.contains "<base " && !before.contains "</head>" &&
-    !hasFinderScript before && !hasFinderScript after
+  return isFinderPage before after && after.startsWith "</head><body>" &&
+    !head.contains "<base " && !assets.contains "<base "
 
 /-- Replace only a complete, unambiguous embedded assignment, keeping the script intact. -/
 private def replaceFindPageXref (html xrefJson : String) : Option String := do
@@ -71,7 +75,7 @@ private def replaceFindPageXref (html xrefJson : String) : Option String := do
   let body :: tail := rest.splitOn "</script>" | none
   guard (!tail.isEmpty)
   let after := String.intercalate "</script>" tail
-  guard (!hasFinderScript before && !hasFinderScript after)
+  guard (isFinderPage before after)
   let payload :: parts := body.splitOn ";\n" | none
   let script := String.intercalate ";\n" parts
   let json ← (Json.parse payload).toOption
