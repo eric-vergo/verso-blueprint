@@ -54,8 +54,8 @@ class PublicationTest(unittest.TestCase):
                 conditionsMet=True, axiomsPermitted=True, axioms=["propext"],
                 permittedAxioms=["propext", "Quot.sound", "Classical.choice"],
                 axiomsNotAllowed=[], headline="Project-Stats/#" + anchor.replace("bp-result-", "bp-headline-"),
-                target=target + "#" + anchor, href=target + "#challenge-file"))
-        for path in ["Project-Stats/", "Comparator/One/", "Comparator/Two/"]:
+                index="Comparator/#" + anchor, target=target + "#" + anchor, href=target + "#challenge-file"))
+        for path in ["Project-Stats/", "Comparator/", "Comparator/One/", "Comparator/Two/"]:
             page = self.site / path / "index.html"
             page.parent.mkdir(parents=True)
             page.write_text(path, encoding="utf8")

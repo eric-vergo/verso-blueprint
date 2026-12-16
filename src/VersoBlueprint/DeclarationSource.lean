@@ -41,6 +41,8 @@ deriving Inhabited
 /-- A source request can only see modules prepared for this build. -/
 structure State where
   enabled : Bool := false
+  /-- Whether the layout requested SubVerso declaration cards, including in cached views. -/
+  cardsRequested : Bool := true
   modules : Std.HashMap Name Loaded := {}
   failures : Std.HashMap Name String := {}
   excluded : NameSet := {}
@@ -99,6 +101,14 @@ def clear : IO Unit :=
 generator turns it on for the traversal and the emission of its pages. -/
 def setEnabled (enabled : Bool) : IO Unit :=
   stateRef.modify fun st => { st with enabled }
+
+/-- Record the layout independently of whether a page is currently being rendered. -/
+def requestCards (requested : Bool) : IO Unit :=
+  stateRef.modify fun st => { st with cardsRequested := requested }
+
+/-- Whether cached views should include SubVerso declaration cards. -/
+def cardsRequested : IO Bool :=
+  return (← stateRef.get).cardsRequested
 
 /-- Whether pages currently render declaration sources. -/
 def enabled : IO Bool :=

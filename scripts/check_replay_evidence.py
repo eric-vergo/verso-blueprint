@@ -70,7 +70,7 @@ def check(args):
     require(len(expected) == len(args.expect), "duplicate expected comparison")
     covered = names(obj["declarations"])
     folders = {row[0] for row in expected}
-    pages = {"Project-Stats/"}
+    pages = {"Project-Stats/", "Comparator/"}
     standard = {"propext", "Classical.choice", "Quot.sound"}
     for row in obj["comparisons"]:
         key = (row["challenge"], row["challengeModule"], row["solutionModule"], row["theorem"])
@@ -88,6 +88,7 @@ def check(args):
         target = f"Comparator/{folder}/"
         suffix = digest("\n".join(key).encode())
         require(row["headline"] == "Project-Stats/#bp-headline-" + suffix
+                and row["index"] == "Comparator/#bp-result-" + suffix
                 and row["target"] == target + "#bp-result-" + suffix
                 and row["href"] == target + "#challenge-file", f"wrong links for {theorem}")
         pages.add(target)

@@ -224,6 +224,7 @@ def fileSectionHtml {m : Type → Type} [Monad m] [MonadLiftT IO m] (title : Str
       if evidence.isSome && code.toString != file.text then
         liftM (m := IO) <| throw <| IO.userError s!"Cannot display exact text of {file.path}"
       let rendered ← Informal.ExternalCode.renderSourceWithPageHovers code "bp_comparator_source"
+        (exactText := evidence.isSome)
       -- every token with a hover is reachable by the keyboard: the page's hovers open on focus
       let rendered := match rendered with
         | .raw html =>
@@ -233,7 +234,10 @@ def fileSectionHtml {m : Type → Type} [Monad m] [MonadLiftT IO m] (title : Str
         if full then .empty else el "p" "bp_comparator_plain_note" (txt plainHighlightText),
         el "div" "bp_comparator_code" rendered]
     | Option.none, Option.none =>
-      pure (el "pre" "bp_comparator_config" (.element "code" #[] (txt file.text)))
+      let content : Output.Html := if evidence.isSome then
+          .raw ((txt file.text).render.replace "\r" "&#13;")
+        else txt file.text
+      pure (el "pre" "bp_comparator_config" (.element "code" #[] content))
   pure <| el "section" "bp_comparator_file" (.seq #[
       el "h2" "bp_comparator_file_title" (txt title),
       el "p" "bp_comparator_file_path" pathHtml,
@@ -319,7 +323,7 @@ def comparatorIndexHtml (view : StatsPageView) : Output.Html :=
           let name := theoremNameHtml t.name
           el "li" s!"bp_comparator_verdict {standing.scopeClass}" (.seq #[
             match challengeSectionHref? view h.name challengeFileId with
-            | some href => .element "a" #[("class", "bp_stats_theorem_name_link"), ("href", href)] name
+            | some href => comparisonLink view.evidenceBuild false h t token href
             | Option.none => name,
             txt " ",
             verdictPill view.page.meaningHref token words t.conditionsMet])

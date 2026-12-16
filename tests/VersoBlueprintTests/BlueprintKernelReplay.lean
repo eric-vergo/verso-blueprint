@@ -1888,6 +1888,8 @@ private def publication (root packageDir : System.FilePath) : IO Unit := do
   let target := (challengeBandHtml view h false false).render ++
     marker challengeFileId data.challenge ++ marker solutionFileId data.solution ++
     marker "comparator-config" data.config
+  let index := root / "Comparator" / "index.html"
+  IO.FS.writeFile index (comparatorIndexHtml view).render
   IO.FS.writeFile (root / statsPageFolder / "index.html") headline
   IO.FS.writeFile (dir / "index.html") target
   let collect := ReplayEvidence.collect root stats sections build accepted #[data]
@@ -1920,6 +1922,13 @@ private def publication (root packageDir : System.FilePath) : IO Unit := do
   unless output.exitCode == 0 do throw <| IO.userError output.stderr
   ReplayEvidence.clear root
   if ← (root / ReplayEvidence.filename).pathExists then throw <| IO.userError "stale receipt"
+  IO.FS.writeFile index ((comparatorIndexHtml view).render.replace build "old")
+  let passed ← try
+    discard <| collect
+    pure true
+  catch _ => pure false
+  if passed then throw <| IO.userError "accepted an old comparison index"
+  IO.FS.writeFile index (comparatorIndexHtml view).render
   for invalid in ["", target ++ target, target.replace build "old",
       target.replace "Comparator/Example/" "Comparator/Other/"] do
     IO.FS.writeFile (dir / "index.html") invalid

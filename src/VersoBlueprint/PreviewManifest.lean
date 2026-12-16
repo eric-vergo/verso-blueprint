@@ -3040,6 +3040,7 @@ where
     let htmlText := Informal.Commands.withComparatorPages htmlText comparatorPages
     let (sideBySideFlag, options) := parseSideBySideFlag options
     let sideBySide := sideBySide || sideBySideFlag
+    Informal.DeclarationSource.requestCards sideBySide
     let config := if sideBySide then withSideBySideDefaultStyle config else config
     -- Consecutive Blueprint blocks form runs that share one column divider.
     let htmlText := if sideBySide then Informal.SideBySideRuns.groupRuns htmlText else htmlText

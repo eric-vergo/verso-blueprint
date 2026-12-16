@@ -3,7 +3,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Eric Vergo, GPT-6.3 Astra (OpenAI)
 -/
 
-import VersoBlueprint.DeclarationSource
+import VersoBlueprint.Informal.ExternalCode
 
 open Lean Informal DeclarationSource
 
@@ -87,6 +87,17 @@ def main (args : List String) : IO Unit := do
   beginBuild #[] #[decl]
   prepare root #[`Fixture] (fun _ => pure ())
   reject decl "no source record"
+  -- Compiled excerpts and ordinary signature views do not request SubVerso cards.
+  let cached := fun () => ExternalCode.renderDeclarationSourcePartsWithCacheHovers #[decl] {}
+  requestCards false
+  let (rows, _) ← cached ()
+  if rows.isEmpty then throw <| IO.userError "missing signature row"
+  requestCards true
+  let failed ← try
+    discard <| cached ()
+    pure false
+  catch e => pure (toString e |>.contains "no source record")
+  unless failed == (mode == "1") do throw <| IO.userError "wrong source card requirement"
   let dependency := { decl with provenance := .outWorkspace `Fixture }
   let (source?, why?) ← lookup dependency
   unless source?.isNone && why?.isNone do throw <| IO.userError "expected a dependency signature"

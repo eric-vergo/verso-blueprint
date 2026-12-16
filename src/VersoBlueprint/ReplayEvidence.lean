@@ -57,7 +57,7 @@ private def page (root : FilePath) (path : String) : IO (Json × String) := do
   let some html := String.fromUTF8? bytes | throw <| IO.userError s!"Invalid page {path}"
   return (Json.mkObj [("path", toJson path), ("sha256", toJson (Sha256.hex bytes))], html)
 
-/-- Read the same traversal as the two renderers. Only the public theorem pages are hashed.
+/-- Read the same traversal as the renderers. Only the public theorem pages are hashed.
 The verdict and the scope come from the accepted replay and the final comparison records. -/
 def collect (root : FilePath) (stats : ProjectStats) (sections : Array SiteSection) (build : String)
     (accepted : AcceptedReplay) (files : Array ChallengePageData) : IO Json := do
@@ -74,7 +74,9 @@ def collect (root : FilePath) (stats : ProjectStats) (sections : Array SiteSecti
   requireEvidence ((pageSection? sections statsPageTitle).any (·.link.path == #[statsPageFolder]))
     "missing Project Stats"
   let (summary, summaryText) ← page root statsPath
-  let mut pages := #[summary]
+  let indexPath := comparatorPageFolder ++ "/"
+  let (index, indexText) ← page root indexPath
+  let mut pages := #[summary, index]
   let mut comparisons := #[]
   let mut seen := #[]
   for h in stats.challenges do
@@ -118,7 +120,7 @@ def collect (root : FilePath) (stats : ProjectStats) (sections : Array SiteSecti
         t.axiomsNotAllowed.isEmpty && r.covers t.name)
         s!"no accepted comparison for {h.name}, {t.name}"
       -- The renderer supplies the binding. Verify it survived final output on each page.
-      for (isSummary, text) in [(true, summaryText), (false, html)] do
+      for (isSummary, text) in [(true, summaryText), (false, indexText), (false, html)] do
         let link := comparisonLink (some build) isSummary h t verdict href
         let marker := (link.render.splitOn ">").head! ++ ">"
         let id := comparisonAnchor isSummary h t
@@ -133,6 +135,7 @@ def collect (root : FilePath) (stats : ProjectStats) (sections : Array SiteSecti
         ("axiomsPermitted", toJson t.axiomsPermitted),
         ("axiomsNotAllowed", toJson t.axiomsNotAllowed),
         ("headline", toJson (statsPath ++ "#" ++ comparisonAnchor true h t)), ("href", toJson href),
+        ("index", toJson (indexPath ++ "#" ++ comparisonAnchor false h t)),
         ("target", toJson (target ++ "#" ++ comparisonAnchor false h t))]
   return Json.mkObj [
     ("schema", toJson 1), ("build", toJson build), ("sources", toJson stats.buildSources.token),

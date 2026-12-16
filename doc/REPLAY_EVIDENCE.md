@@ -52,7 +52,10 @@ workspace declaration cards to have current highlighted code. References to
 dependencies keep their signatures. The separate challenge and solution file
 sections can use plain syntax coloring when their highlighting is unavailable.
 Publication with a receipt requires the text passed to their renderer to
-match the files exactly.
+match the files exactly. The file sections preserve trailing whitespace
+and encode carriage returns as character references so that parsing the
+HTML preserves CRLF line endings. Plain coloring includes a visible note and
+uses no hover metadata from previous builds.
 
 For a compiled-code site, use the same environment and verifier with
 `vbp code-site --data "$data" --root "$project" --output "$out"`. The generator
@@ -66,7 +69,7 @@ and hover metadata. Generate the data from the same build.
 `html-multi/replay-evidence.json` has schema 1. The generator invalidates the
 receipt on entry to `vbp build` and replaces it in one rename after successful
 rendering and link checks. Use immediate multi-page generation with Project
-Stats and the challenge pages. Resident builds cannot supply a new identifier
+Stats, the Comparator index and the challenge pages. Resident builds cannot supply a new identifier
 per request. A missing comparison, checker identity, current source record or
 rendered judgment fails a requested receipt. Ordinary builds need no identifier.
 
@@ -94,11 +97,13 @@ rendered judgment fails a requested receipt. Ordinary builds need no identifier.
   `--project`.
 * `comparisons` contains the named tuples, statement correspondence, proof
   conditions, permitted and actual axioms, verdict and site-relative links.
-  `headline` and `target` identify the two rendered judgments. Both theorem
-  names link to `href`, the challenge file. The renderer and receipt use the
+  `headline`, `index` and `target` identify the judgments on Project Stats,
+  the Comparator index and the individual challenge page. The theorem names
+  link to `href`, the challenge file. The renderer and receipt use the
   same judgments and anchors. `pages` hashes each corresponding `index.html`.
 
-Only the named comparison pages and Project Stats have page digests.
+Page digests cover those three kinds of pages. Check the remaining distribution
+files, including style sheets and scripts, separately.
 The source checks compare snapshots at specific points. They cannot detect a
 change restored between reads, or establish that a compiled file was honestly
 built from its recorded inputs.
