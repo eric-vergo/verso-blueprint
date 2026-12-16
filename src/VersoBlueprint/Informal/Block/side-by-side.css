@@ -13,9 +13,10 @@ html:has(meta[name="verso-blueprint-default-style"][content="sbs"]):not([data-bp
 }
 
 /* Typography of the side-by-side style, active on sites that make it their
-   default style unless the reader picks another style. Chapter prose uses the
-   KaTeX text face by default. The Proposition layout uses the structure face
-   inside nodes unless the site specifies its own text face. */
+   default style unless the reader picks another style. Reading text, the chapter
+   prose and the statements, proofs and captions inside nodes alike, has one face
+   and size: the KaTeX text face, or the site's own text face. Node headings,
+   chips and controls use the structure face. */
 html:has(meta[name="verso-blueprint-default-style"][content="sbs"]):not([data-bp-style]:not([data-bp-style="sbs"])) {
   --verso-text-font-family: var(--bp-sbs-text-font-family,
     KaTeX_Main, "Latin Modern Roman", "CMU Serif", "Times New Roman", serif);
@@ -620,37 +621,20 @@ html:has(.bp_sbs) .tippy-box[data-theme~='lean'] .hover-info > code {
   overflow-wrap: anywhere;
 }
 
-/* Proposition. Keep the statement, proof and source on the same reading surface.
-   Only static inline figures participate. An independent caption belongs to its
-   own picture, even when the next block happens to be a proof. */
+/* Proposition. Nodes lie on the page itself: they have no surface of their own, and
+   their text takes the page's colour. A figure has the full width of its column, with
+   its caption below. */
 @scope (html:has(meta[name="verso-blueprint-default-style"][content="sbs"]):not([data-bp-style]:not([data-bp-style="sbs"])) main) {
   .bp_sbs_grid {
-    --bp-paper: light-dark(#fff, #131d2a);
-    --bp-ink: light-dark(#152e42, #f3f6ff);
     --bp-muted: light-dark(#455b71, #b8c7db);
     --bp-accent: light-dark(#144fb0, #8dc1ff);
-    --bp-equation: light-dark(#edf3fb, #1d3046);
-    color-scheme: light dark;
-    color: var(--bp-ink);
-    background: var(--bp-paper);
     overflow-wrap: anywhere;
-  }
-
-  :scope:where([data-theme="light"] *) .bp_sbs_grid {
-    color-scheme: light;
-  }
-
-  :scope:where([data-theme="dark"] *) .bp_sbs_grid {
-    color-scheme: dark;
-  }
-
-  .bp_sbs_informal > .bp_wrapper {
-    --verso-text-font-family: var(--bp-sbs-text-font-family, var(--verso-structure-font-family, system-ui));
   }
 
   .bp_sbs_informal .bp_heading {
     flex-wrap: wrap;
     gap: .25em .75em;
+    font-family: var(--verso-structure-font-family, system-ui);
   }
 
   .bp_sbs_informal :is(.bp_caption, .bp_label),
@@ -675,10 +659,7 @@ html:has(.bp_sbs) .tippy-box[data-theme~='lean'] .hover-info > code {
     box-sizing: border-box;
     display: block;
     max-width: 100%;
-    padding: .6em .75em;
-    border-inline-start: 3px solid var(--bp-accent);
-    background: var(--bp-equation);
-    color: var(--bp-accent);
+    padding-block: .4em;
     overflow-x: auto;
     text-align: center;
   }
@@ -707,56 +688,32 @@ html:has(.bp_sbs) .tippy-box[data-theme~='lean'] .hover-info > code {
     min-block-size: 1.5rem;
   }
 
-  /* Pair a chapter illustration with its caption, never with a nearby node. */
-  section > figure.pilean-figure:not(.pilean-figure-explorer):has(> .pilean-figure-frame > :is(.pilean-inline-frame, .pilean-has-narrow)) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 1rem;
+  section > figure.pilean-figure:not(.pilean-figure-explorer) {
     max-width: var(--bp-sbs-measure, 48rem);
     margin-inline: auto;
-
-    & > .pilean-figure-frame {
-      flex: 44 1 15rem;
-      min-width: 0;
-    }
-
-    & > figcaption {
-      flex: 56 1 19rem;
-      min-width: 0;
-      margin: 0;
-      text-align: start;
-    }
-
-    & .pilean-figure-source {
-      justify-content: flex-start;
-    }
   }
 
-  /* A proof can put a static picture immediately before its explanation.
-     Later paragraphs and equations keep the full column. */
-  .bp_sbs_informal:has(.bp_kind_proof_content > figure:not(.pilean-figure-explorer) .pilean-inline-frame) {
-    container: proof-column / inline-size;
+  /* Captions are reading text, the metadata below them is not. The lines of both start
+     at the column's edge. */
+  .bp_sbs_informal figure.pilean-figure figcaption {
+    font-family: var(--verso-text-font-family);
+    font-size: 1em;
   }
 
-  @container proof-column (min-width: 34rem) {
-    .bp_kind_proof_content:has(> figure:first-child + p):has(
-      > figure.pilean-figure:first-child:not(.pilean-figure-explorer)
-      > .pilean-figure-frame > :is(.pilean-inline-frame, .pilean-has-narrow)
-    ) {
-      display: grid;
-      grid-template-columns: minmax(0, 44%) minmax(0, 1fr);
-      column-gap: 1rem;
-      align-items: center;
+  figure.pilean-figure > figcaption {
+    margin-inline: 0;
+  }
 
-      & > figure:first-child {
-        margin: .5rem 0;
-      }
+  figure.pilean-figure :is(figcaption, .pilean-figure-source) {
+    text-align: start;
+  }
 
-      & > :nth-child(n+3) {
-        grid-column: 1 / -1;
-      }
-    }
+  figure.pilean-figure :is(.pilean-figure-source, .pilean-source-item) {
+    justify-content: flex-start;
+  }
+
+  figure.pilean-figure .pilean-figure-source {
+    font-family: var(--verso-structure-font-family, system-ui);
   }
 }
 
@@ -796,12 +753,12 @@ html[data-bp-style]:not([data-bp-style="sbs"]) .bp_sbs_grid::before {
 
 /* Print: one column per node. */
 @media print {
+  /* Black on paper, also where a browser prints the background of the dark theme. */
   main .bp_sbs_grid {
-    --bp-paper: white;
-    --bp-ink: black;
+    color: black;
+    background: light-dark(transparent, white);
     --bp-accent: black;
     --bp-muted: black;
-    --bp-equation: transparent;
   }
 
   .bp_sbs :is(.bp_kind_proof_wrapper, .bp_decl_source_proof)::details-content {

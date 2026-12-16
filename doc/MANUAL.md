@@ -1635,10 +1635,6 @@ A generator can render every statement that has `(lean := ...)` references as a
 two-column node: the statement, its status glyph and its proof on the left, and
 the highlighted Lean source of the referenced declarations on the right:
 
-### Sidebar
-
-A generator can turn Verso's table of contents into a navigation sidebar:
-
 ```lean
 def main (args : List String) : IO UInt32 :=
   Informal.PreviewManifest.blueprintMainWithPreviewData
@@ -1662,7 +1658,8 @@ layout on:
 - Proofs are folded ("Proof [show]") and placed in the left column of their
   statement's node when they directly follow it on the page; the generator
   places them, so this holds without scripts too.
-- Nodes have no card. Consecutive Blueprint blocks form a *run*
+- Nodes have no card and no surface: they lie on the page's background, and
+  their text has the page's colour, in both themes. Consecutive Blueprint blocks form a *run*
   (`div.bp_sbs_run`); prose, a code block or a heading between two blocks ends
   it, while a block that renders nothing (group metadata, hidden external
   markup) does not. Each node has its own hairline divider in the middle of the
@@ -1727,8 +1724,10 @@ layout on:
   style stacks the two columns. Nodes also stack when printing, when their
   container is at most 760 pixels wide, or when it is narrower than 47.5rem.
   This gives large text more room. Stacked nodes have no column divider.
-- The Proposition layout uses the structure face for statements and proofs,
-  a serif face for chapter prose, and monospace for Lean. A project can set
+- Reading text has one face and one size: the prose of a chapter and the
+  statements, proofs, lists and figure captions inside nodes use the KaTeX text
+  face, on every page. Node headings, chips, controls and the source lines of
+  figures use the structure face, Lean code a monospace face. A project can set
   the text and code faces and the text size with CSS variables in its
   stylesheet: `--bp-sbs-text-font-family`, `--bp-sbs-code-font-family`
   (and `--bp-sbs-text-size`). Every page of the site uses the wide content
@@ -1737,13 +1736,14 @@ layout on:
   in a column centred in that area (see "Page layout" below); a code block in
   the prose is at least as wide as the column and widens about its centre up to
   the content area. Links in reading text use the theme's link colour.
-- Display formulas wider than the left column are set smaller to fit (down to
+- Display formulas are centred in the column, in the text colour, without a box
+  or a tint. Formulas wider than the left column are set smaller to fit (down to
   70%); wider ones scroll inside the column.
 
-#### A figure beside a proof
+#### Figures in a proof
 
-For a site that uses PILean figures, put an inline static figure first in
-the proof. Follow it with a paragraph. For example, suppose the site has
+A site that uses PILean figures can show them in statements and proofs. For
+example, suppose the site has
 registered `Pictures.bisector`, an illustration of a perpendicular bisector,
 and the statement has the label `equal_distances`. Write this block directly
 after the statement.
@@ -1759,12 +1759,12 @@ Thus each such point has the same distance from A and B.
 ::::
 ```
 
-At a proof column width of 34rem or more, the picture and its caption sit
-to the left of the paragraph. Further paragraphs and display equations use
-the full column. In a narrow column the picture comes first, then the text.
-A standalone inline figure sits beside its own caption when there is room.
-It stays separate from nearby proofs. Animations and explorers keep their
-own layout. Placement does not change a picture's verification status.
+The picture has the full width of the column, with its caption below it, and the
+text continues under the caption. A figure in the prose has the width of the
+reading column (`--bp-sbs-measure`), also with its caption below. The lines of a
+caption, and of the source line under it (source, fingerprint, linked theorem,
+page), start at the column's edge. Explorers keep their own width. Placement
+does not change a picture's verification status.
 
 Press Tab to reach the proof control and Enter or Space to toggle it.
 With the page script, a wide equation that needs scrolling also gets a Tab
@@ -1867,6 +1867,15 @@ node from the tokens in the active theme. The graph legend and the summary's
 status cards use the same tokens, so overriding one changes it everywhere.
 Group-overview nodes mix their members' light colours and are not repainted.
 
+### Sidebar
+
+A generator can turn Verso's table of contents into a navigation sidebar:
+
+```lean
+def main (args : List String) : IO UInt32 :=
+  Informal.PreviewManifest.blueprintMainWithPreviewData
+    (%doc Contents) args
+    (extensionImpls := by exact extension_impls%)
     (sidebar? := some {
       links := #[
         { label := "Paper [web]", href := "https://arxiv.org/abs/..." },
@@ -1940,7 +1949,9 @@ chapter's sections nested under it). Without JavaScript the sidebar shows Verso'
 table of contents with the parts set apart (the label above a heavier title,
 chapters after a part indented) and the current chapter in bold; it has no
 triangles, the other chapters' sections are not listed, and Verso's per-level
-lists of the current page stay as Verso shows them.
+lists of the current page stay as Verso shows them. With and without JavaScript
+the list of the document is open on every page, also on the pages below a
+chapter, where Verso itself would close it.
 
 The site title and the search box sit at the top of the sidebar instead of in a
 full-width header, so pages start at the top of the window. Page controls that

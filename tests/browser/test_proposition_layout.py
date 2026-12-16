@@ -1,5 +1,5 @@
 # Released under Apache 2.0 license as described in the file LICENSE.
-# Authors: Eric Vergo, GPT-6.3 Astra (OpenAI)
+# Authors: Eric Vergo, GPT-6.3 Astra (OpenAI), Claude Opus 5.5
 
 """Exercise the chapter stylesheet and proof toggles on isolated, local markup."""
 
@@ -16,7 +16,8 @@ def figure(name):
         </svg>
       </div></div>
       <figcaption class="pilean-figure-caption">The bisector meets the base.
-        <div class="pilean-figure-source">Illustration</div>
+        <div class="pilean-figure-source"><span class="pilean-source-item">
+          <span>Illustration</span> <span style="width: 100%">of a long name</span></span></div>
       </figcaption>
     </figure>"""
 
@@ -24,15 +25,19 @@ def figure(name):
 def chapter(page):
     css = (BLOCK / "side-by-side.css").read_text(encoding="utf-8")
     js = (BLOCK / "side-by-side.js").read_text(encoding="utf-8")
+    math = (BLOCK.parents[3] / "static-web/math.js").read_text(encoding="utf-8")
     page.emulate_media(reduced_motion="reduce")
     page.set_content("""<!doctype html>
 <meta name="verso-blueprint-default-style" content="sbs">
 <style>
 :root { --verso-structure-font-family: system-ui; --bp-code-text-size: 1rem }
+html { color: rgb(17, 24, 39); background: rgb(250, 248, 243) }
+html[data-theme="dark"] { color-scheme: dark; color: rgb(223, 226, 231); background: rgb(25, 31, 32) }
 body { margin: 0 }
 .pilean-figure { margin: 1.75rem 0; max-width: 100% }
 .pilean-inline-frame svg { display: block; width: 100% }
-.pilean-figure-caption { text-align: center; margin: .7rem auto 0 }
+.pilean-figure-caption { text-align: center; margin: .7rem auto 0; max-width: 20rem; font: .9rem system-ui }
+.pilean-figure-source, .pilean-source-item { display: flex; flex-wrap: wrap; justify-content: center }
 .bp_math.display { display: block; text-align: center; overflow-x: auto }
 </style><style>""" + css + """</style>
 <main><section>
@@ -73,21 +78,49 @@ body { margin: 0 }
          alt="A rotating shape" width="140" height="80">
   </picture>
 </div><figcaption class="pilean-figure-caption">A turn</figcaption></figure>
-</section></main><script>""" + js + "</script>")
+</section></main><script>""" + js + "</script><script>" + math + "</script>")
+
+
+def test_proposition_text_face(page):
+    """Statements, proofs and captions have the face and the size of the prose; headings do not."""
+    chapter(page)
+    page.locator(".bp_kind_proof_wrapper summary").press("Enter")
+    faces = page.evaluate("""() => {
+        const prose = document.createElement('p');
+        document.querySelector('main section').prepend(prose);
+        return [prose, ...document.querySelectorAll('.bp_content > p, #paired figcaption')].map(e =>
+            [getComputedStyle(e).fontFamily, getComputedStyle(e).fontSize]);
+    }""")
+    assert len(faces) == 4 and "KaTeX_Main" in faces[0][0]
+    assert all(face == faces[0] for face in faces)
+    for control in (".bp_caption", ".pilean-figure-source"):
+        assert page.evaluate("s => getComputedStyle(document.querySelector(s)).fontFamily", control) == "system-ui"
+    page.evaluate("document.documentElement.style.setProperty('--bp-sbs-text-font-family', 'Georgia')")
+    assert page.evaluate("getComputedStyle(document.querySelector('#reason')).fontFamily") == "Georgia"
 
 
 def test_proposition_geometry(page):
     chapter(page)
-    assert page.evaluate("getComputedStyle(document.querySelector('.bp_wrapper')).fontFamily") == "system-ui"
     page.set_viewport_size({"width": 1440, "height": 900})
     page.locator(".bp_kind_proof_wrapper summary").press("Enter")
     assert page.evaluate("""() => {
         const bounds = s => document.querySelector(s).getBoundingClientRect();
-        return bounds('#paired').right < bounds('#reason').left &&
-          bounds('#paired').bottom <= bounds('.bp_math').top &&
-          bounds('.bp_sbs_informal').right < bounds('.bp_sbs_formal').left &&
-          bounds('#standalone .pilean-figure-frame').right < bounds('#standalone figcaption').left;
+        const column = bounds('.bp_sbs_informal'), same = (a, b) => Math.abs(a - b) < 1;
+        return same(bounds('#paired .pilean-figure-frame').width, column.width) &&
+          bounds('#paired .pilean-figure-frame').bottom <= bounds('#paired figcaption').top &&
+          bounds('#paired').bottom <= bounds('#reason').top &&
+          same(bounds('#reason').width, column.width) &&
+          column.right < bounds('.bp_sbs_formal').left &&
+          same(bounds('#standalone .pilean-figure-frame').width, 768) &&
+          same(bounds('#standalone figcaption').left, bounds('#standalone .pilean-figure-frame').left) &&
+          bounds('#standalone .pilean-figure-frame').bottom <= bounds('#standalone figcaption').top;
     }""")
+    assert page.evaluate("""() => [...document.querySelectorAll('figcaption, .pilean-figure-source')]
+        .every(e => getComputedStyle(e).textAlign === 'start')""")
+    assert page.evaluate("""() => [...document.querySelectorAll('.pilean-source-item > span')]
+        .every(e => { const text = document.createRange(); text.selectNodeContents(e);
+          return Math.abs(text.getBoundingClientRect().left - 
+            e.closest('.pilean-figure-source').getBoundingClientRect().left) < 1; })""")
     for width, size in [(320, 16), (800, 24), (1440, 32)]:
         page.set_viewport_size({"width": width, "height": 900})
         page.evaluate("size => document.documentElement.style.fontSize = size + 'px'", size)
@@ -120,6 +153,12 @@ def test_proposition_controls(page):
     page.emulate_media(media="print")
     assert page.evaluate("""() => [...document.querySelectorAll('#reason, .bp_decl_source_proof code')]
         .every(el => el.checkVisibility() && el.getBoundingClientRect().height > 0)""")
+    for theme, paper in (("light", "rgba(0, 0, 0, 0)"), ("dark", "rgb(255, 255, 255)")):
+        assert page.evaluate("""theme => {
+            document.documentElement.dataset.theme = theme;
+            const style = getComputedStyle(document.querySelector('.bp_sbs_grid'));
+            return [style.color, style.backgroundColor];
+        }""", theme) == ["rgb(0, 0, 0)", paper]
     page.emulate_media(media="screen")
     assert page.evaluate("document.querySelectorAll('details[open]').length === 0")
 
@@ -140,21 +179,23 @@ def test_equation_keyboard_scroll(page):
 
 
 def test_proposition_palette(page):
+    """Nodes and equations have no surface of their own and take the page's text colour."""
     chapter(page)
     page.locator(".bp_kind_proof_wrapper summary").press("Enter")
-    for theme, paper in (("light", "rgb(255, 255, 255)"), ("dark", "rgb(19, 29, 42)")):
-        colors = page.evaluate("""theme => {
+    for theme in ("light", "dark"):
+        paper, ink, surfaces, colors = page.evaluate("""theme => {
             document.documentElement.dataset.theme = theme;
             const style = s => getComputedStyle(document.querySelector(s));
-            const bg = style('.bp_sbs_grid').backgroundColor;
-            return ['#reason', '.bp_label', '.bp_decl_source_meta', '.bp_decl_source_path',
-                    '.bp_math'].map(s => [style(s).color,
-                    s === '.bp_math' ? style(s).backgroundColor : bg]);
+            return [style('html').backgroundColor, style('html').color,
+              ['.bp_sbs_grid', '.bp_math'].map(s => [style(s).backgroundColor, style(s).borderInlineStartWidth]),
+              ['#reason', '.bp_math', '.bp_label', '.bp_decl_source_meta', '.bp_decl_source_path']
+                .map(s => style(s).color)];
         }""", theme)
-        assert colors[0][1] == paper
-        for text, surface in colors:
-            lighter, darker = sorted((luminance(text), luminance(surface)), reverse=True)
-            assert (lighter + 0.05) / (darker + 0.05) >= 4.5, (theme, text, surface)
+        assert surfaces == [["rgba(0, 0, 0, 0)", "0px"]] * 2
+        assert colors[:2] == [ink, ink]
+        for text in colors:
+            lighter, darker = sorted((luminance(text), luminance(paper)), reverse=True)
+            assert (lighter + 0.05) / (darker + 0.05) >= 4.5, (theme, text, paper)
 
 
 def luminance(rgb):
@@ -197,7 +238,7 @@ def open_equation(page, size):
     page.set_viewport_size({"width": 360, "height": 900})
     page.evaluate("""size => {
         document.documentElement.style.fontSize = size + 'px';
-        document.querySelector('.bp_math svg').setAttribute('width', '330');
+        document.querySelector('.bp_math svg').setAttribute('width', '20em');
         window.loopErrors = [];
         window.addEventListener('error', e => loopErrors.push(e.message));
     }""", size)
