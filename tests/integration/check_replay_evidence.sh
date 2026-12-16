@@ -24,16 +24,20 @@ cd "$fixture"
 cat > lakefile.toml <<'TOML'
 name = "EvidenceProject"
 [[lean_lib]]
+name = "Helper"
+[[lean_lib]]
 name = "Comparator"
 globs = ["Comparator.+"]
 TOML
 echo '{"version":"1.3.0","name":"EvidenceProject","packagesDir":".lake/packages","packages":[]}' > lake-manifest.json
+echo 'def helper := True' > Helper.lean
 expect=()
 for section in First Second; do
   folder=Comparator/$section
   mkdir -p "$folder"
   theorem=Example.${section}Result
-  printf -- '-- α < & >\r\ntheorem %s : True := by sorry\r\n\r\n' "$theorem" > "$folder/Challenge.lean"
+  if [[ $section == First ]]; then printf 'import Helper\r\n' > "$folder/Challenge.lean"; fi
+  printf -- '-- α < & >\r\ntheorem %s : True := by sorry\r\n\r\n' "$theorem" >> "$folder/Challenge.lean"
   printf 'theorem %s : True := by trivial' "$theorem" > "$folder/Solution.lean"
   cat > "$folder/comparator.json" <<JSON
 {"challenge_module":"Comparator.$section.Challenge","solution_module":"Comparator.$section.Solution","theorem_names":["$theorem"],"permitted_axioms":["propext","Classical.choice","Quot.sound"]}
@@ -120,6 +124,52 @@ PY
     mv "$tmp/saved" "$file"
   done
   verify
+  if [[ $section == Second ]]; then
+    # Keep the successful challenge artifacts and receipt, then break only an import.
+    mv Helper.lean "$tmp/Helper.lean"
+    for mode in evidence publication; do
+      (
+        if [[ $mode == publication ]]; then
+          unset VERSO_BLUEPRINT_EVIDENCE_BUILD
+          export VERSO_BLUEPRINT_PUBLICATION=1
+        fi
+        if "$vbp" build --output "$out" > "$mode.log" 2>&1; then exit 1; fi
+        grep -F "Comparator.First.Challenge did not build" "$mode.log"
+        if grep -F 'Replay evidence SHA-256:' "$mode.log"; then exit 1; fi
+        test ! -e "$site/replay-evidence.json"
+      )
+    done
+    # The local replay worker must keep the unaffected result and reject stale artifacts.
+    env -u VERSO_BLUEPRINT_EVIDENCE_BUILD python3 -I - "$vbp" "$(lean --print-prefix)" <<'PYWORKER'
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+root = Path.cwd()
+modules = []
+for name in ("First", "Second"):
+    modules.append(dict(name=name, challengeModule=f"Comparator.{name}.Challenge",
+                        solutionModule=f"Comparator.{name}.Solution", definitionNames=[],
+                        theoremNames=[f"Example.{name}Result"], configFile=f"Comparator/{name}/comparator.json",
+                        permittedAxioms=["propext", "Classical.choice", "Quot.sound"]))
+request = dict(sysroot=sys.argv[2], searchPath=[str(root / ".lake/build/lib/lean")],
+               projectDirs=[str(root)], targets=[], root=str(root), challenges=modules,
+               layout=dict(projectRoot=".", libraryDirs=[".lake/build/lib/lean"], sourceDirs=["."]),
+               exportFile=str(root / "worker.ndjson"), limitMs=30000)
+Path("request.json").write_text(json.dumps(request))
+subprocess.run([sys.argv[1], "--kernel-replay-worker", "request.json", "reply.json"], check=True)
+first, second = json.loads(Path("reply.json").read_text())["headlines"]
+assert first["name"] == "First" and first["unavailable"], first
+assert not any(t["conditionsMet"] for t in first["theorems"]), first
+assert second["name"] == "Second" and second["theorems"][0]["conditionsMet"], second
+PYWORKER
+    mv "$tmp/Helper.lean" Helper.lean
+    VERSO_BLUEPRINT_EVIDENCE_BUILD=$(python3 -I -c 'import secrets;print(secrets.token_hex(16))')
+    "$vbp" build --output "$out" "${flags[@]}" 2>&1 | tee restored.log
+    digest=$(sed -n 's/^Replay evidence SHA-256: //p' restored.log)
+    verify
+  fi
   if "$vbp" build --output "$out" --no-kernel-replay; then exit 1; fi
   test ! -e "$site/replay-evidence.json"
 done

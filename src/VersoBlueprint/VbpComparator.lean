@@ -68,17 +68,21 @@ def checkLayout (root : FilePath) (ws? : Option Lake.Workspace) : IO Report := d
   return { report with violations }
 
 /-- Build every Comparator challenge module of the workspace rooted at the working directory.
-Only errors are reported (a challenge's `sorry` warnings are expected); a challenge that fails to
-build is reported and its headline says it was not built. -/
+A local preview can still report other comparisons when a challenge fails. Publication
+requires every build to succeed, even when Lake has retained earlier compiled files. -/
 def buildComparatorChallenges (ws : Lake.Workspace) (challenges : Array ChallengeConfig) :
     IO Unit := do
+  let strict ← Informal.DeclarationSource.publicationMode
   for config in challenges do
-    let some mod := ws.findModule? config.challengeModule | continue
     try
+      let some mod := ws.findModule? config.challengeModule
+        | throw <| IO.userError "Lake could not find the challenge module"
       let _ ← ws.runBuild mod.elabArts.fetch { outLv := .error }
     catch err =>
-      IO.eprintln s!"vbp build: the Comparator challenge {config.challengeModule} did not build: \
+      let message := s!"vbp build: the Comparator challenge {config.challengeModule} did not build: \
         {err}"
+      if strict then throw <| IO.userError message
+      IO.eprintln message
 
 /-- `vbp comparator-check [--root <dir>]`: the layout's violations, one per line, and exit code 1
 when there are any; 0 when the project follows the layout or has no Comparator files. -/

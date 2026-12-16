@@ -437,7 +437,11 @@ private def generateSite (opts : BuildOptions) : IO UInt32 := do
         unless report.violations.isEmpty do
           IO.eprintln s!"vbp build: {report.errorText}"
           return 1
-        buildComparatorChallenges context.workspace report.challenges
+        try
+          buildComparatorChallenges context.workspace report.challenges
+        catch err =>
+          IO.eprintln err
+          return 1
         runGenerator context
           (#["--run", context.generatorFile.toString] ++ generatorMainArgs opts (some worker))
 
