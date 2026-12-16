@@ -1681,7 +1681,7 @@ layout on:
 - The look is set by CSS custom properties a project stylesheet can override
   on `:root`: `--bp-sbs-column-gap` (2.25rem), `--bp-sbs-divider-width` (1px),
   `--bp-sbs-divider-color` (the soft border colour), `--bp-sbs-node-gap`
-  (space between the nodes of a run, and so between their dividers, 3.25rem), `--bp-sbs-run-margin` (around a
+  (space between the nodes of a run, and so between their dividers, 2.25rem), `--bp-sbs-run-margin` (around a
   run, 1.5rem), `--bp-sbs-target-surface` and `--bp-sbs-target-bleed` (the
   tint of a linked node), `--bp-sbs-proof-duration` (200ms, the length of every
   opening and closing, long proofs included) and `--bp-sbs-proof-easing`.
@@ -1721,17 +1721,15 @@ layout on:
   on GitHub) and, where it is shown, the "Lean proof [show]" toggle form a
   caption row below it.
   Long lines wrap with a hanging indent of four columns beyond their own
-  indentation, without horizontal scrolling.
-- `sbs` ("side by side") becomes the site's default style in the style
-  switcher; choosing another style stacks the two columns. Nodes also stack
-  when their container is narrower than about 760 pixels, and when printing;
-  stacked nodes have no column divider.
-- Typography of the `sbs` style: one serif text face for reading text (chapter
-  prose, node headings, statements and proofs), by default the KaTeX text face
-  so that text and formulas match, with upright statements (italics are left to
-  emphasis and the "Proof" caption); Verso's structure face for navigation and
-  controls; a monospace face for code. The faces are CSS variables a project
-  stylesheet can set: `--bp-sbs-text-font-family`, `--bp-sbs-code-font-family`
+  indentation, capped at 35% of the column width.
+- `sbs` ("side by side") becomes the site's default style. Choosing another
+  style stacks the two columns. Nodes also stack when printing, when their
+  container is at most 760 pixels wide, or when it is narrower than 47.5rem.
+  This gives large text more room. Stacked nodes have no column divider.
+- The Proposition layout uses the structure face for statements and proofs,
+  a serif face for chapter prose, and monospace for Lean. A project can set
+  the text and code faces and the text size with CSS variables in its
+  stylesheet: `--bp-sbs-text-font-family`, `--bp-sbs-code-font-family`
   (and `--bp-sbs-text-size`). Every page of the site uses the wide content
   area, with running text (paragraphs, lists, definition lists, block quotes)
   and section headings kept to a readable measure (`--bp-sbs-measure`, 48rem)
@@ -1740,6 +1738,38 @@ layout on:
   the content area. Links in reading text use the theme's link colour.
 - Display formulas wider than the left column are set smaller to fit (down to
   70%); wider ones scroll inside the column.
+
+#### A figure beside a proof
+
+For a site that uses PILean figures, put an inline static figure first in
+the proof. Follow it with a paragraph. For example, suppose the site has
+registered `Pictures.bisector`, an illustration of a perpendicular bisector,
+and the statement has the label `equal_distances`. Write this block directly
+after the statement.
+
+```text
+::::proof "equal_distances"
+:::figure Pictures.bisector (inline := true) (alt := "The bisector crosses AB at its midpoint.")
+Reflection exchanges A and B.
+:::
+
+Reflection fixes every point on the bisector and preserves distances.
+Thus each such point has the same distance from A and B.
+::::
+```
+
+At a proof column width of 34rem or more, the picture and its caption sit
+to the left of the paragraph. Further paragraphs and display equations use
+the full column. In a narrow column the picture comes first, then the text.
+A standalone inline figure sits beside its own caption when there is room.
+It stays separate from nearby proofs. Animations and explorers keep their
+own layout. Placement does not change a picture's verification status.
+
+Press Tab to reach the proof control and Enter or Space to toggle it.
+With the page script, a wide equation that needs scrolling also gets a Tab
+stop. Use the arrow keys to read across it. The proof controls respect
+reduced motion. Browsers that support `::details-content` print the prose
+and Lean proofs even when folded, without changing the screen controls.
 
 #### Declaration source checks
 
