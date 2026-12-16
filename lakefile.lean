@@ -14,7 +14,7 @@ require lean_vir from git "https://github.com/ejgallego/lean-vir"@"64497b98aaa39
 require leantex from git "https://github.com/eric-vergo/LeAnTeX"@"dc3e47008bddeac29c3dcaf9d9ecf6baccf9189f"
 
 -- Lays out and draws the dependency graph when the site is built (`VersoBlueprint.GraphLayout`).
-require pilean from git "https://github.com/eric-vergo/PILean"@"542cdfd77e179c7352d870ae6a2712d3622d5f86"
+require pilean from git "https://github.com/eric-vergo/PILean"@"85e1f0da95885574e6c6c178327ac5b917e2ecb6"
 
 package VersoBlueprint where
   leanOptions := #[⟨`experimental.module, true⟩]
