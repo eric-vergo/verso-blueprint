@@ -17,7 +17,7 @@
  * the row's one Tab stop. By default parts are open, and so is every entry
  * above the current page; the rows the reader opens or closes, and the
  * sidebar's scroll position, are kept for the site in sessionStorage under
- * "verso-blueprint-sidebar-tree" and "verso-blueprint-sidebar-scroll". On a
+ * keys ending in the normalized address of the site’s home page. On a
  * row, Right and Left open and close it (or move into it and to the row above
  * it), Up and Down move between the rows that can be seen, Home and End to the
  * ends. Without the outline, the current chapter's sections are nested under
@@ -34,7 +34,6 @@
  */
 (function () {
   const themeKey = "verso-theme";
-  const treeStateKey = "verso-blueprint-sidebar-tree";
 
   function readConfig() {
     const node = document.getElementById("verso-blueprint-sidebar-config");
@@ -281,7 +280,6 @@
   // The outline as a tree --------------------------------------------------
 
   const outlineFile = "blueprint-sidebar-outline.js";
-  const scrollKey = "verso-blueprint-sidebar-scroll";
   const pendingClass = "bp-sidebar-pending";
 
   function readOutline() {
@@ -393,6 +391,8 @@
   }
 
   function buildTree(outline, home, toc) {
+    const homeLink = home.querySelector("a");
+    const treeStateKey = "verso-blueprint-sidebar-tree:" + pageKey(homeLink);
     const saved = readStored(treeStateKey);
     const rows = new Map();
     let current = null;
@@ -495,7 +495,6 @@
     function selectCurrent() {
       const chain = currentChain(outline.entries);
       const next = chain.length ? rows.get(chain[chain.length - 1]) : null;
-      const homeLink = home.querySelector("a");
       markCurrent(home, homeLink, "bp_sidebar_current",
         !next && pageKey(homeLink) === pageKey(window.location));
       if (current === next) return;
@@ -574,14 +573,14 @@
   }
 
   // Keep the sidebar where the reader left it when they move to another page of the site.
-  function keepScroll(toc) {
+  function keepScroll(toc, scrollKey) {
     window.addEventListener("pagehide", function () {
       const box = scrollBox(toc);
       if (box) writeStored(scrollKey, { top: box.scrollTop });
     });
   }
 
-  function restoreScroll(toc) {
+  function restoreScroll(toc, scrollKey) {
     const top = readStored(scrollKey).top;
     const box = scrollBox(toc);
     if (box && typeof top === "number") box.scrollTop = top;
@@ -672,7 +671,6 @@
     const book = toc.querySelector(".split-toc.book table");
     adoptControls(installFoot(toc));
     trackHeader();
-    keepScroll(toc);
     if (!book) {
       root.classList.remove(pendingClass);
       return;
@@ -684,6 +682,8 @@
     cell.colSpan = 2;
     const link = element("a", "", config.homeLabel || "Blueprint Home");
     link.href = homeLink ? homeLink.getAttribute("href") || "./" : "./";
+    const scrollKey = "verso-blueprint-sidebar-scroll:" + pageKey(link);
+    keepScroll(toc, scrollKey);
     cell.appendChild(link);
     home.appendChild(cell);
     body.insertBefore(home, body.firstChild);
@@ -718,7 +718,7 @@
         titleCutEntries(body);
       }
       root.classList.remove(pendingClass);
-      restoreScroll(toc);
+      restoreScroll(toc, scrollKey);
       revealCurrent(toc);
     });
   }

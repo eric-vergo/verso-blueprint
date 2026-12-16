@@ -1676,8 +1676,9 @@ layout on:
   toggles are hidden; a node with Lean proofs but no prose proof keeps
   "Lean proof [show]". Opening and closing animate the height, a second press
   reverses a running animation, and `prefers-reduced-motion` makes the change
-  immediate. A link into a proof opens it. Without scripts each proof keeps its
-  own native toggle.
+  immediate. A link into a proof opens it, even when you follow the same link
+  again after folding the proof. Without scripts each proof keeps its own
+  native toggle.
 - The look is set by CSS custom properties a project stylesheet can override
   on `:root`: `--bp-sbs-column-gap` (2.25rem), `--bp-sbs-divider-width` (1px),
   `--bp-sbs-divider-color` (the soft border colour), `--bp-sbs-node-gap`
@@ -1909,8 +1910,11 @@ file explorer's:
   any.
 - The rows a reader opens or closes, and how far the sidebar is scrolled, stay
   so while they move through the site (in the browser's session storage, under
-  the keys `verso-blueprint-sidebar-tree` and `verso-blueprint-sidebar-scroll`);
-  the sidebar scrolls only when the current row would otherwise be out of view.
+  keys that start with `verso-blueprint-sidebar-tree:` and
+  `verso-blueprint-sidebar-scroll:`). Each key ends with the site's home
+  address, with a trailing slash and no `index.html`, query or fragment.
+  Two sites on one host keep separate settings. The sidebar scrolls only
+  when the current row would otherwise be out of view.
   Without storage the defaults apply.
 - Pages after the last part (or, without parts, after the last numbered
   chapter), such as Project Stats, stand at the top level after a separator.

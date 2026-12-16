@@ -153,6 +153,7 @@
     });
   }
 
+  const proofGroups = new WeakMap();
   let nextProofId = 0;
 
   function linkProofs(node) {
@@ -185,6 +186,8 @@
       });
     });
     if (!linked) return;
+    const group = [controller, ...lean];
+    group.forEach(details => proofGroups.set(details, group));
     node.setAttribute("data-bp-proofs-linked", "");
     const ids = Array.prototype.map.call(lean, function (details) {
       if (!details.id) details.id = "bp-lean-proof-" + nextProofId++;
@@ -228,16 +231,31 @@
     try {
       id = decodeURIComponent(fragment);
     } catch (error) {
-      // A malformed escape: look the fragment up as it is.
+      return;
     }
     if (!id) return;
     const target = document.getElementById(id);
     if (!target) return;
     let details = target.closest("details");
     while (details) {
-      if (!details.open) details.open = true;
+      const group = proofGroups.get(details);
+      if (group) setOpen(group, true, false);
+      else if (details._bpAnimation) setOpen([details], true, false);
+      else if (!details.open) details.open = true;
       details = details.parentElement ? details.parentElement.closest("details") : null;
     }
+  }
+
+  // Side-by-side pages can run without the general details module. Repeating
+  // a link to a proof must also cancel a close already in progress.
+  function repeatTarget(event) {
+    if (event.defaultPrevented || event.button !== 0 ||
+        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const link = event.target.closest?.("a[href]");
+    if (!link || link.hasAttribute("download") || !window.location.hash ||
+        link.href !== window.location.href) return;
+    const target = link.getAttribute("target") ?? document.querySelector("base[target]")?.target;
+    if (!target || target.toLowerCase() === "_self") openTarget();
   }
 
   // The status glyph legend ships as a template element with id
@@ -360,6 +378,11 @@
     installProofToggles();
     openTarget();
     window.addEventListener("hashchange", openTarget);
+    // Share a single click listener with open-target-details.mjs in either
+    // load order. Its listener consults this opener on each repeat.
+    const repeatKey = Symbol.for("verso-blueprint.repeat-target");
+    if (!document[repeatKey]) window.addEventListener("click", repeatTarget);
+    document[repeatKey] = openTarget;
     installLegend();
     installMathFitting();
   }

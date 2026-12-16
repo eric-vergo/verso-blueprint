@@ -18,7 +18,7 @@ export function openTargetDetailsFromHash(globalScope = defaultGlobalScope()) {
   if (!target) return;
   let details = target.matches("details") ? target : target.closest("details");
   while (details) {
-    details.open = true;
+    if (!details.open) details.open = true;
     details = details.parentElement ? details.parentElement.closest("details") : null;
   }
 }
@@ -39,6 +39,23 @@ export function installOpenTargetDetails(globalScope = defaultGlobalScope()) {
     openFromHash();
   }
   windowObj.addEventListener("hashchange", openFromHash);
+  // Repeating the current link does not fire hashchange. Leave the browser
+  // in charge of focus, scrolling and history for both Enter and clicks.
+  // Either script may load first. The side-by-side opener also synchronizes
+  // linked proofs, so prefer it when both scripts are present.
+  const repeatKey = Symbol.for("verso-blueprint.repeat-target");
+  if (documentObj[repeatKey]) return;
+  documentObj[repeatKey] = openFromHash;
+  windowObj.addEventListener("click", function (event) {
+    if (event.defaultPrevented || event.button !== 0 ||
+        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const link = event.target.closest?.("a[href]");
+    if (!link || link.hasAttribute("download") || !windowObj.location.hash ||
+        link.href !== windowObj.location.href) return;
+    const target = link.getAttribute("target") ?? documentObj.querySelector("base[target]")?.target;
+    if (target && target.toLowerCase() !== "_self") return;
+    documentObj[repeatKey]();
+  });
 }
 
 export const openTargetDetails = {
