@@ -292,13 +292,20 @@ def check_sources(project: Path) -> None:
 
 def main() -> None:
     with tempfile.TemporaryDirectory() as folder:
-        check_sources(Path(folder) / "sources")
+        # Open the package itself while leaving its own Lake dependencies external.
+        packages = Path(folder) / ".lake/packages"
+        packages.mkdir(parents=True)
+        check_sources(packages / "sources")
     with tempfile.TemporaryDirectory() as folder:
         project = Path(folder)
         (project / "lean-toolchain").write_bytes((ROOT / "lean-toolchain").read_bytes())
-        local = project / "local"
-        local.mkdir()
+        local = project / ".lake/packages/local"
+        local.mkdir(parents=True)
         (local / "lean-toolchain").write_bytes((ROOT / "lean-toolchain").read_bytes())
+        nested = local.parent / "nested"
+        nested.mkdir()
+        (nested / "lean-toolchain").write_bytes((ROOT / "lean-toolchain").read_bytes())
+        check(nested, "build", switch=True)
         for config in ("settings", "settings.toml"):
             check(local, "build", switch=True, local_config=config)
             check(local, "build --full", switch=True, local_config=config)

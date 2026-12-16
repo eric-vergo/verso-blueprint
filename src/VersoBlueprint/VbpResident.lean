@@ -85,6 +85,14 @@ deriving Inhabited
 def isWorkspaceSource (file : FilePath) : Bool :=
   !((file.toString.splitOn "/.lake/").length > 1)
 
+/-- Opening a package as the project makes its own sources editable. Only exclude
+Lake directories below that root, retaining the usual rule for outside packages. -/
+private def isProjectSource (root file : FilePath) : Bool :=
+  if file == root then true
+  else if let some rel := file.toString.dropPrefix? (root.toString ++ "/") then
+    isWorkspaceSource ⟨"/" ++ rel.toString⟩
+  else isWorkspaceSource file
+
 /-- The header of a Lean file. -/
 def readHeader (file : FilePath) : IO ModuleHeader := do
   Lean.parseImports' (← IO.FS.readFile file) file.toString
@@ -108,10 +116,10 @@ where
     let file := mod.leanFile
     -- Leave Lake's dependency packages at the import boundary. A workspace library's
     -- srcDir can pass through .lake on its way back to a local source.
-    unless isWorkspaceSource mod.pkg.dir do return
-    unless isWorkspaceSource file do
+    unless isProjectSource ws.root.dir mod.pkg.dir do return
+    unless isProjectSource ws.root.dir file do
       let resolved ← try IO.FS.realPath file catch _ => return
-      unless isWorkspaceSource resolved do return
+      unless isProjectSource ws.root.dir resolved do return
     let some hash ← fileHash? file | return
     let header ← readHeader file
     let imports := header.imports.map (·.module)
@@ -124,7 +132,7 @@ def configFiles (ws : Lake.Workspace) : Array FilePath := Id.run do
   let mut files : Array FilePath := #[root / "lean-toolchain", ws.manifestFile,
     ws.packageOverridesFile]
   for pkg in ws.packages do
-    if isWorkspaceSource pkg.dir then
+    if isProjectSource root pkg.dir then
       let file := pkg.dir / pkg.relConfigFile
       files := files.push file
       -- Lake tries Lean before TOML for extensionless configuration paths. The loaded
