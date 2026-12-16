@@ -4,7 +4,7 @@ open Lake DSL
 -- Pin the matching Lean 4.36 stable dependency stack.
 -- Verso comes from the eric-vergo/verso fork's `release/v4.36.0` branch: upstream's `v4.36.0`
 -- tag plus the fork's manual features (dark theme, page-tag anchors, raw HTML in docstrings).
-require verso from git "https://github.com/eric-vergo/verso"@"c1ccc32d53be7a88bd105d128f233522cb49ec5c"
+require verso from git "https://github.com/eric-vergo/verso"@"86eab0ca0b2b793ca59b21e9b697b8a84164c378"
 require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"v4.36.0"
 -- Side-by-side nodes use the declaration index in the stable SubVerso fork.
 require subverso from git "https://github.com/eric-vergo/subverso"@"81e03c895050c0db85c1931d5b783c08bc612ae7"
