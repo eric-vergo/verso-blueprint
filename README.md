@@ -47,7 +47,9 @@ Lean 4.35 line; those commits are all contained in `v4.36.0`.
 and run `VERSO_BLUEPRINT_PUBLICATION=1 lake exe vbp build`. Publish the new
 output only on exit status zero. A local preview explains why it omits a
 workspace declaration's source. Publication fails if that source cannot be
-verified. See [the source checks](./doc/MANUAL.md#declaration-source-checks).
+verified. This switch alone does not require a replay or produce evidence.
+A [replay evidence build](./doc/REPLAY_EVIDENCE.md) enables the source checks
+automatically. See [the source checks](./doc/MANUAL.md#declaration-source-checks).
 
 **What the kernel replay covers.** When a site is generated, the kernel replay
 checks each Lean declaration that a node of the site refers to (the

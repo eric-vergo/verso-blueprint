@@ -1771,8 +1771,11 @@ Use a fresh output folder and publish only after a successful exit. With this
 setting, a missing or unverified workspace declaration source fails the build.
 A reference to a dependency still gets its signature row. This check applies
 to side-by-side declaration cards from SubVerso. The separate generator for
-sites from compiled-code data supplies its own excerpts. Kernel replay checks
-the compiled declarations separately.
+sites from compiled-code data supplies its own excerpts and checks their
+sources and build records in publication mode. The source checks alone give
+no replay guarantee. A [publication with replay evidence](./REPLAY_EVIDENCE.md)
+enables them automatically and rejects a conflicting
+`VERSO_BLUEPRINT_PUBLICATION=0`.
 
 ### Page layout
 

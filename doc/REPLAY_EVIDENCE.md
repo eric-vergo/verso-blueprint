@@ -4,6 +4,11 @@ Use this check for a multi-page site with named Comparator challenges. Each
 challenge must configure the three permitted axioms `propext`, `Quot.sound`
 and `Classical.choice`. A proof can use any subset of them.
 
+Use a trusted copy of this package at `$blueprint` and the source checkout at
+`$project`. Run the build in that project. Keep the source and build trees
+unchanged during generation. Set `$out` to a new directory outside the source
+tree.
+
 1. In a trusted job, choose a fresh public build identifier with 32 to 64
    lowercase hexadecimal digits. Reserve an empty output directory for this job.
    Keep the identifier, the expected list of comparisons and the expected
@@ -20,7 +25,8 @@ and `Classical.choice`. A proof can use any subset of them.
 VERSO_BLUEPRINT_KERNEL_REPLAY_RECORD='' VERSO_BLUEPRINT_EVIDENCE_BUILD="$build" \
   lake exe vbp build --output "$out"
 
-python3 -I -B scripts/check_replay_evidence.py "$out/html-multi" \
+python3 -I -B "$blueprint/scripts/check_replay_evidence.py" "$out/html-multi" \
+  --project "$project" \
   --build "$build" --sha256 "$trusted_digest" --lean-version "$lean_version" \
   --con-leche "$leche_sha256" --con-ron "$ron_sha256" \
   --expect Example Comparator.Example.Challenge Comparator.Example.Solution Example.simpleResult
@@ -33,6 +39,27 @@ copy. Never obtain the expected digest, checker identities or build identifier
 from the files being checked. The identifier is public correlation data.
 The digest has no authentication on its own. Trust in the build process, its
 inputs and the channel that conveys the digest is essential.
+
+## Source checks and replay
+
+`VERSO_BLUEPRINT_EVIDENCE_BUILD` enables strict declaration source checks.
+Setting `VERSO_BLUEPRINT_PUBLICATION=0` at the same time is an error.
+`VERSO_BLUEPRINT_PUBLICATION=1` by itself requests source checks only. It does
+not require a comparison or a successful replay and does not request a receipt.
+
+On a written site with `sideBySide := true`, strict checks require the
+workspace declaration cards to have current highlighted code. References to
+dependencies keep their signatures. The separate challenge and solution file
+sections can use plain syntax coloring when their highlighting is unavailable.
+Publication with a receipt requires the text passed to their renderer to
+match the files exactly.
+
+For a compiled-code site, use the same environment and verifier with
+`vbp code-site --data "$data" --root "$project" --output "$out"`. The generator
+uses the replay made at that root. It requires source excerpts for the
+declarations, checks the files and build records, and rechecks them before
+publication. It trusts the data producer for declaration identities, ranges
+and hover metadata. Generate the data from the same build.
 
 ## Receipt format
 
@@ -56,11 +83,21 @@ rendered judgment fails a requested receipt. Ordinary builds need no identifier.
 * Each entry in `checkers` carries its program name, toolchain version, binary
   SHA-256, answer, declaration count and the same export key. Reused acceptance
   has null counts. The verifier refuses it.
+* `inputs` gives the SHA-256 of each named challenge, solution and configuration
+  file. The generator checks the parsed configuration against the replay
+  request, binds the file bytes to the displayed sections and rechecks the
+  inputs before publishing. The verifier compares the digests to the files in
+  `--project`.
 * `comparisons` contains the named tuples, statement correspondence, proof
   conditions, permitted and actual axioms, verdict and site-relative links.
   `headline` and `target` identify the two rendered judgments. Both theorem
   names link to `href`, the challenge file. The renderer and receipt use the
   same judgments and anchors. `pages` hashes each corresponding `index.html`.
+
+Only the named comparison pages and Project Stats have page digests.
+The source checks compare snapshots at specific points. They cannot detect a
+change restored between reads, or establish that a compiled file was honestly
+built from its recorded inputs.
 
 Replay checks selected compiled declarations and their dependencies. It
 does not establish the meaning of a statement or replace a separate
