@@ -102,6 +102,7 @@ private def lintBpMathTerm [Monad m] [MonadLiftT IO m] [MonadOptions m]
 
 private def mathHtmlAssets (texPrelude : String) : HtmlAssets :=
   {
+    extraCss := [include_str "../../static-web/math.css"]
     extraJs := [
       Informal.Macros.texPreludeTableJs texPrelude,
       Informal.Macros.blueprintMathJs
