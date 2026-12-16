@@ -33,6 +33,7 @@ import VersoBlueprint.PreviewManifest.Cli
 import VersoBlueprint.PreviewManifest.ExternalMarkupRender
 import VersoBlueprint.PreviewRender
 import VersoBlueprint.RenderModel
+import VersoBlueprint.ReplayEvidence
 import VersoBlueprint.Resident
 import VersoBlueprint.RenderingResolution
 import VersoBlueprint.GraphApi
@@ -3020,7 +3021,8 @@ private def blueprintMainCore (text : Part Manual)
     (sideBySide : Bool := false)
     (statsPage? : Option Informal.Commands.StatsPageData := some {})
     (comparatorPages : Array Informal.Commands.ChallengePageData := #[])
-    (sidebar : Bool := false) : IO UInt32 :=
+    (sidebar : Bool := false)
+    (accepted? : Option Stats.AcceptedReplay := none) : IO UInt32 :=
   ReaderT.run go extensionImpls
 where
   go : ReaderT ExtensionImpls IO UInt32 := do
@@ -3052,6 +3054,22 @@ where
       let page := cfg.destination / "html-multi" / Informal.Commands.statsPageFolder
       if ← page.isDir then IO.FS.removeDirAll page
 
+    let evidenceDir := cfg.destination / "html-multi"
+    ReplayEvidence.clear evidenceDir
+    let publication ← IO.getEnv Commands.evidenceBuildVar
+    let traversal ← IO.mkRef (none : Option TraverseState)
+    let extraSteps ← match publication with
+      | none => pure extraSteps
+      | some build => do
+        ReplayEvidence.validateBuild build
+        unless accepted?.isSome do
+          throw <| IO.userError "Replay evidence requires a current accepted comparison"
+        let .immediately := cfg.emitHtmlMulti
+          | throw <| IO.userError "Replay evidence requires immediate multi-page output"
+        let capture : BlueprintExtraStep := fun prepared => do
+          if let .multi := prepared.mode then traversal.set (some prepared.state)
+        pure (capture :: extraSteps)
+
     let action : ReaderT ExtensionImpls (BuildLogT IO) Unit := do
       if cfg.emitTeX then
         withTimedBuildProgress cfg.verbose "TeX emission" <| do
@@ -3068,7 +3086,17 @@ where
           wordCount wcFile cfg.toConfig text
       if pdfOptions.enabled then
         Informal.TeX.Pdf.compile pdfOptions cfg.toConfig
-    Verso.runWithLogger (action.run extensionImpls)
+    let code ← Verso.runWithLogger (action.run extensionImpls)
+    if code == 0 then
+      if let (some build, some accepted) := (publication, accepted?) then
+        let some state ← traversal.get
+          | throw <| IO.userError "Replay evidence requires a completed traversal"
+        let stats ← IO.ofExcept <| TraversalIndex.RenderOverviews.required
+          (α := Stats.ProjectStats) state `stats
+        let receipt ← ReplayEvidence.collect evidenceDir stats (Commands.siteSections state)
+          build accepted comparatorPages
+        ReplayEvidence.publish evidenceDir receipt
+    return code
 
 /-- Take the replay worker's part of a generator's command line: `--kernel-replay-with <program>`
 names the program that loads the modules and writes the export for the kernel replay (`vbp build`
@@ -3154,7 +3182,9 @@ def blueprintMain (text : Part Manual)
   Informal.DeclarationSource.beginBuild model.stats.builtSources
     (model.nodes.flatMap fun node => node.externalRefs ++ node.proofExternalRefs)
   let (replayFlag, options) := parseKernelReplayFlag options
+  let accepted ← IO.mkRef (none : Option Stats.AcceptedReplay)
   let model ← model.refreshStats (kernelReplay := kernelReplay || replayFlag)
+    (accepted := fun replay => accepted.set (some replay))
   let model := withReproducibleReplay reproducibility options model
   sayReplayBuildSources model
   let comparatorPages ← try comparatorPagesOf model
@@ -3166,7 +3196,7 @@ def blueprintMain (text : Part Manual)
   blueprintMainCore text (model.withExtensions extensionImpls) options config extraSteps pdfOptions
     (reproducibility := reproducibility) (sideBySide := sideBySide)
     (statsPage? := statsPageData? statsPage sidebar?) (comparatorPages := comparatorPages)
-    (sidebar := sidebar?.isSome)
+    (sidebar := sidebar?.isSome) (accepted? := ← accepted.get)
 
 /-- `blueprintMain` with preview data files and the generator's command-line flags; it adds the
 Project Stats page the same way. -/
@@ -3192,7 +3222,9 @@ def blueprintMainWithPreviewData
   Informal.DeclarationSource.beginBuild model.stats.builtSources
     (model.nodes.flatMap fun node => node.externalRefs ++ node.proofExternalRefs)
   let (replayFlag, options) := parseKernelReplayFlag options
+  let accepted ← IO.mkRef (none : Option Stats.AcceptedReplay)
   let model ← model.refreshStats (kernelReplay := kernelReplay || replayFlag)
+    (accepted := fun replay => accepted.set (some replay))
   let model := withReproducibleReplay reproducibility options model
   sayReplayBuildSources model
   -- a generator that highlights the code itself gives `comparatorCode?`; others take Lake's
@@ -3219,6 +3251,6 @@ def blueprintMainWithPreviewData
     (extraSteps := extraSteps) (pdfOptions := pdfOptions)
     (previewConfig? := some externalMarkupConfig) (reproducibility := reproducibility)
     (sideBySide := sideBySide) (statsPage? := statsPageData? statsPage sidebar?)
-    (comparatorPages := comparatorPages) (sidebar := sidebar?.isSome)
+    (comparatorPages := comparatorPages) (sidebar := sidebar?.isSome) (accepted? := ← accepted.get)
 
 end Informal.PreviewManifest

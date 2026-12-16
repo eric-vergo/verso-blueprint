@@ -791,6 +791,13 @@ def noWorkerText : String :=
   "no program is known that loads the compiled modules in a process of its own: a generator \
     that `lean --run` runs is given one with --kernel-replay-with (`vbp build` passes itself)"
 
+/-- A successful replay before any reproducible rendering projection. The key identifies
+the export that passed the census and both checks, or matched the acceptance record. -/
+structure AcceptedReplay where
+  key : ExportKey
+  result : Replay.Result
+  challenges : Array Headline
+
 /-- The statistics with the kernel replay of the project at `root` (`Informal.Replay`): of the
 Lean declarations `targets` of the site's nodes and of the theorems the project's Comparator
 challenge judges, with everything they depend on.
@@ -805,11 +812,13 @@ captured one: the comparison, the axioms (walked from the terms, not read from t
 modules record) and the export that is checked then all come from the same loaded modules.
 `nodeOf` gives the node of a judged theorem where the new headline has none. `config?` replaces
 the configuration read from the environment (`ReplayConfig.fromEnv`), and `challenges?` the
-challenges found under `root` (`ComparatorLayout.challengesAt`). -/
+challenges found under `root` (`ComparatorLayout.challengesAt`). The `accepted` callback receives
+the raw acceptance when the replay worker supplied comparisons. -/
 def ProjectStats.withKernelReplayAt (stats : ProjectStats) (root : System.FilePath)
     (targets : Array ReplayTarget) (config? : Option ReplayConfig := none)
     (compare : Bool := true) (nodeOf : Name → Option Name := fun _ => none)
-    (challenges? : Option (Array ChallengeConfig) := none) :
+    (challenges? : Option (Array ChallengeConfig) := none)
+    (accepted : AcceptedReplay → IO Unit := fun _ => pure ()) :
     IO ProjectStats := do
   let config ← match config? with
     | some config => pure config
@@ -926,15 +935,18 @@ def ProjectStats.withKernelReplayAt (stats : ProjectStats) (root : System.FilePa
     | .ok toolchain, some prepared =>
       checkExport config toolchain prepared exportFile deadline
   cleanUp
+  if result.outcome == .accepted && !reply.headlines.isEmpty then
+    if let some key := reply.prepared?.bind (·.key?) then
+      accepted { key, result, challenges := stats.challenges }
   return { stats with replay := some result }
 
 /-- `withKernelReplayAt` for the project in the working directory. Like `refreshWorkspace`,
 nothing is replayed when the working directory is not the captured project. -/
-def ProjectStats.withKernelReplay (stats : ProjectStats) (targets : Array ReplayTarget) :
-    IO ProjectStats := do
+def ProjectStats.withKernelReplay (stats : ProjectStats) (targets : Array ReplayTarget)
+    (accepted : AcceptedReplay → IO Unit := fun _ => pure ()) : IO ProjectStats := do
   let root ← projectRoot stats.layout.projectRoot
   unless (← ProjectIdentity.read root).name == stats.identity.name do
     return stats
-  stats.withKernelReplayAt root targets
+  stats.withKernelReplayAt root targets (accepted := accepted)
 
 end Informal.Stats

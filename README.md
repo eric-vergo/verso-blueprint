@@ -76,7 +76,8 @@ runs as the user can write it, and building a project runs the project's own
 code as the user. To build a project you do not trust without the record, set
 `VERSO_BLUEPRINT_KERNEL_REPLAY_RECORD` to the empty string; both checkers then
 run on every build. [doc/MANUAL.md](./doc/MANUAL.md) ("Kernel replay") gives
-the details.
+the details. For a publication job, see [Checking a publication](./doc/REPLAY_EVIDENCE.md)
+for the build identifier, evidence file and verification command.
 
 The changes are written to be offered upstream: they are separate commits in
 upstream's style, with tests in the repository's Lean, harness and browser

@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoBlueprint.Vbp
+import VersoBlueprint.ReplayEvidence
 import VersoBlueprint.VbpResident
 import VersoBlueprint.CodeSite.Main
 import Lake.CLI.Actions
@@ -483,9 +484,19 @@ def build (args : List String) : IO UInt32 := do
           IO.eprintln err
           pure 2
       | .ok opts =>
+          let site := opts.output / "html-multi"
+          Informal.ReplayEvidence.clear site
+          let publication ← IO.getEnv Informal.Commands.evidenceBuildVar
+          if opts.resident && publication.isSome then
+            IO.eprintln "Replay evidence requires a separate build for each identifier"
+            return 1
           let code ← generateSite opts
           if code != 0 then
+            Informal.ReplayEvidence.clear site
             pure code
+          else if publication.isSome && !(← (site / Informal.ReplayEvidence.filename).pathExists) then
+            IO.eprintln "Generator did not produce requested replay evidence"
+            pure 1
           else if opts.serve then
             serve opts.output opts.port?
           else

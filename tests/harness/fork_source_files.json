@@ -1,6 +1,7 @@
 {
   "headed": [
     "scripts/check_project_template_standalone.py",
+    "scripts/check_replay_evidence.py",
     "scripts/pin_project_template.py",
     "src/VersoBlueprint/Axioms.lean",
     "src/VersoBlueprint/BuildRecord.lean",
@@ -40,6 +41,7 @@
     "src/VersoBlueprint/PageText.lean",
     "src/VersoBlueprint/Parts.lean",
     "src/VersoBlueprint/Replay.lean",
+    "src/VersoBlueprint/ReplayEvidence.lean",
     "src/VersoBlueprint/ReplayView.lean",
     "src/VersoBlueprint/RepoFile.lean",
     "src/VersoBlueprint/Resident.lean",
@@ -118,6 +120,7 @@
     "tests/browser/test_style_switcher_layout.py",
     "tests/harness/test_license.py",
     "tests/harness/test_project_template_pin.py",
+    "tests/harness/test_replay_evidence.py",
     "tests/integration/check_resident_requests.py",
     "tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/Motion.lean",
     "tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/ReadingAids.lean",
