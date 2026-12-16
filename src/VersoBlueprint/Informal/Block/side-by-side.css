@@ -1,6 +1,6 @@
 /*
  * Released under Apache 2.0 license as described in the file LICENSE.
- * Authors: Eric Vergo, Claude (Anthropic)
+ * Authors: Eric Vergo, Claude (Anthropic), GPT-6.3 Astra (OpenAI)
  */
 
 /* Side-by-side node layout: informal statement and proof on the left, the
@@ -13,11 +13,9 @@ html:has(meta[name="verso-blueprint-default-style"][content="sbs"]):not([data-bp
 }
 
 /* Typography of the side-by-side style, active on sites that make it their
-   default style unless the reader picks another style: one serif text face for
-   reading text (chapter prose, node headings, statements and proofs), the KaTeX
-   text face by default so that prose and formulas match; Verso's structure face
-   for navigation and controls; one monospace face for code. Italics are left to
-   emphasis and the "Proof" caption, so theorem statements are upright. */
+   default style unless the reader picks another style. Chapter prose uses the
+   KaTeX text face by default. The Proposition layout uses the structure face
+   inside nodes unless the site specifies its own text face. */
 html:has(meta[name="verso-blueprint-default-style"][content="sbs"]):not([data-bp-style]:not([data-bp-style="sbs"])) {
   --verso-text-font-family: var(--bp-sbs-text-font-family,
     KaTeX_Main, "Latin Modern Roman", "CMU Serif", "Times New Roman", serif);
@@ -184,7 +182,7 @@ html:has(meta[name="verso-blueprint-default-style"][content="sbs"]):not([data-bp
   --bp-sbs-divider-width: 1px;
   --bp-sbs-divider-color: var(--bp-color-border-soft);
   /* space between the nodes of a run (and so between their dividers), and around a run */
-  --bp-sbs-node-gap: 3.25rem;
+  --bp-sbs-node-gap: 2.25rem;
   --bp-sbs-run-margin: 1.5rem;
   /* the node a link landed on */
   --bp-sbs-target-surface: var(--bp-color-focus-surface);
@@ -551,13 +549,14 @@ details[data-bp-animating] {
   background: transparent;
 }
 
-/* Each source line wraps with a hanging indent of four columns beyond its own
-   leading whitespace (--bp-indent, set per line). */
+/* Preserve four columns beyond the leading whitespace while leaving room
+   for text in narrow source columns. */
 .bp_decl_source code.hl.lean.block .bp_code_line {
   display: block;
   min-height: 1.6em;
-  padding-left: calc((var(--bp-indent, 0) + 4) * 1ch);
-  text-indent: calc((var(--bp-indent, 0) + 4) * -1ch);
+  --hang: min(35%, calc((var(--bp-indent, 0) + 4) * 1ch));
+  padding-left: var(--hang);
+  text-indent: calc(-1 * var(--hang));
 }
 
 .bp_decl_source_proof {
@@ -603,7 +602,160 @@ html:has(.bp_sbs) .tippy-box[data-theme~='lean'] .hover-info > code {
   overflow-wrap: anywhere;
 }
 
-@container (max-width: 760px) {
+/* Proposition. Keep the statement, proof and source on the same reading surface.
+   Only static inline figures participate. An independent caption belongs to its
+   own picture, even when the next block happens to be a proof. */
+@scope (html:has(meta[name="verso-blueprint-default-style"][content="sbs"]):not([data-bp-style]:not([data-bp-style="sbs"])) main) {
+  .bp_sbs_grid {
+    --bp-paper: light-dark(#fff, #131d2a);
+    --bp-ink: light-dark(#152e42, #f3f6ff);
+    --bp-muted: light-dark(#455b71, #b8c7db);
+    --bp-accent: light-dark(#144fb0, #8dc1ff);
+    --bp-equation: light-dark(#edf3fb, #1d3046);
+    color-scheme: light dark;
+    color: var(--bp-ink);
+    background: var(--bp-paper);
+    overflow-wrap: anywhere;
+  }
+
+  :scope:where([data-theme="light"] *) .bp_sbs_grid {
+    color-scheme: light;
+  }
+
+  :scope:where([data-theme="dark"] *) .bp_sbs_grid {
+    color-scheme: dark;
+  }
+
+  .bp_sbs_informal > .bp_wrapper {
+    --verso-text-font-family: var(--bp-sbs-text-font-family, var(--verso-structure-font-family, system-ui));
+  }
+
+  .bp_sbs_informal .bp_heading {
+    flex-wrap: wrap;
+    gap: .25em .75em;
+  }
+
+  .bp_sbs_informal :is(.bp_caption, .bp_label),
+  .bp_sbs_informal details.bp_kind_proof_wrapper .bp_caption,
+  .bp_sbs_informal details.bp_kind_proof_wrapper .bp_heading_title_row::after,
+  .bp_decl_source_proof > summary::after {
+    color: var(--bp-accent);
+    font-style: normal;
+  }
+
+  .bp_sbs_informal .bp_heading_title_row_statement {
+    flex-wrap: wrap;
+    font-size: .94em;
+    line-height: 1.5;
+  }
+
+  .bp_sbs_informal .bp_content > p {
+    margin-block: .55em;
+  }
+
+  .bp_sbs_informal .bp_content :is(.bp_math.display, .katex-display:not(.bp_math.display *)) {
+    box-sizing: border-box;
+    display: block;
+    max-width: 100%;
+    padding: .6em .75em;
+    border-inline-start: 3px solid var(--bp-accent);
+    background: var(--bp-equation);
+    color: var(--bp-accent);
+    overflow-x: auto;
+    text-align: center;
+  }
+
+  .bp_sbs :is(.bp_decl_source_meta, .bp_statement_source, .bp_decl_source_proof > summary),
+  .bp_sbs_informal .bp_extras :is(.bp_relation_chip, .bp_code_link) {
+    color: var(--bp-muted);
+    font-size: .875rem;
+  }
+
+  .bp_decl_source_meta {
+    flex-wrap: wrap;
+    row-gap: .25em;
+  }
+
+  .bp_sbs_formal .bp_decl_source > *,
+  .bp_sbs_formal .bp_decl_source_meta > * {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .bp_sbs :is(summary, a, button, [tabindex]):focus-visible {
+    outline: 3px solid var(--bp-accent);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+
+  .bp_sbs .bp_decl_source_path {
+    white-space: normal;
+    text-decoration-color: currentColor;
+  }
+
+  .bp_sbs :is(.bp_math.display, .katex-display):focus-visible {
+    outline-offset: -3px;
+  }
+
+  .bp_sbs summary {
+    min-block-size: 1.5rem;
+  }
+
+  /* Pair a chapter illustration with its caption, never with a nearby node. */
+  section > figure.pilean-figure:not(.pilean-figure-explorer):has(> .pilean-figure-frame > :is(.pilean-inline-frame, .pilean-has-narrow)) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1rem;
+    max-width: var(--bp-sbs-measure, 48rem);
+    margin-inline: auto;
+
+    & > .pilean-figure-frame {
+      flex: 44 1 15rem;
+      min-width: 0;
+    }
+
+    & > figcaption {
+      flex: 56 1 19rem;
+      min-width: 0;
+      margin: 0;
+      text-align: start;
+    }
+
+    & .pilean-figure-source {
+      justify-content: flex-start;
+    }
+  }
+
+  /* A proof can put a static picture immediately before its explanation.
+     Later paragraphs and equations keep the full column. */
+  .bp_sbs_informal:has(.bp_kind_proof_content > figure:not(.pilean-figure-explorer) .pilean-inline-frame) {
+    container: proof-column / inline-size;
+  }
+
+  @container proof-column (min-width: 34rem) {
+    .bp_kind_proof_content:has(> figure:first-child + p):has(
+      > figure.pilean-figure:first-child:not(.pilean-figure-explorer)
+      > .pilean-figure-frame > :is(.pilean-inline-frame, .pilean-has-narrow)
+    ) {
+      display: grid;
+      grid-template-columns: minmax(0, 44%) minmax(0, 1fr);
+      column-gap: 1rem;
+      align-items: center;
+
+      & > figure:first-child {
+        margin: .5rem 0;
+      }
+
+      & > :nth-child(n+3) {
+        grid-column: 1 / -1;
+      }
+    }
+  }
+}
+
+@container (max-width: 760px) or (width < 47.5rem) {
   .bp_sbs_grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -639,6 +791,33 @@ html[data-bp-style]:not([data-bp-style="sbs"]) .bp_sbs_grid::before {
 
 /* Print: one column per node. */
 @media print {
+  main .bp_sbs_grid {
+    --bp-paper: white;
+    --bp-ink: black;
+    --bp-accent: black;
+    --bp-muted: black;
+    --bp-equation: transparent;
+  }
+
+  .bp_sbs :is(.bp_kind_proof_wrapper, .bp_decl_source_proof)::details-content {
+    content-visibility: visible;
+    display: block;
+  }
+
+  .bp_sbs[data-bp-proofs-linked] .bp_sbs_formal details.bp_decl_source_proof:not([open]) {
+    display: block;
+  }
+
+  .bp_sbs .bp_kind_proof_wrapper .bp_heading_title_row::after,
+  .bp_sbs .bp_decl_source_proof > summary::after {
+    display: none;
+  }
+
+  .bp_sbs_informal .bp_math.display.bp_math_static > svg {
+    max-width: 100%;
+    height: auto;
+  }
+
   .bp_sbs_grid {
     display: block;
     border: 0;

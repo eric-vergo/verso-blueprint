@@ -1,6 +1,6 @@
 /*
  * Released under Apache 2.0 license as described in the file LICENSE.
- * Authors: Eric Vergo, Claude (Anthropic)
+ * Authors: Eric Vergo, Claude (Anthropic), GPT-6.3 Astra (OpenAI)
  */
 
 /*
@@ -273,12 +273,38 @@
     });
   }
 
+  // A wide equation must be scrollable by keyboard even in browsers that
+  // skip scroll containers by default. Leave authored tab stops alone.
+  const scrollStops = new WeakSet();
+
+  function updateScrollStops(column) {
+    const boxes = ".bp_content .bp_math.display, .bp_content .katex-display:not(.bp_math.display *)";
+    column.querySelectorAll(boxes).forEach(function (box) {
+      if (box.hasAttribute("tabindex") && !scrollStops.has(box)) return;
+      if (box.clientWidth && box.scrollWidth > box.clientWidth) {
+        box.tabIndex = 0;
+        scrollStops.add(box);
+      } else if (scrollStops.delete(box)) {
+        box.removeAttribute("tabindex");
+      }
+    });
+  }
+
   function installMathFitting() {
     const columns = document.querySelectorAll(".bp_sbs_informal");
     if (columns.length === 0) return;
     const fitAll = function () {
       columns.forEach(fitDisplayMath);
+      columns.forEach(updateScrollStops);
     };
+    // A folded proof has no measurable content until the reader opens it.
+    document.addEventListener("toggle", function (event) {
+      if (!event.target.matches("details.bp_kind_proof_wrapper[open]")) return;
+      const column = event.target.closest(".bp_sbs_informal");
+      if (!column) return;
+      fitDisplayMath(column);
+      updateScrollStops(column);
+    }, true);
     // Formulas are typeset by a later script; fit them once the page has loaded
     // and whenever a column changes width.
     if (document.readyState === "complete") fitAll();
@@ -291,6 +317,7 @@
           if (lastWidths.get(entry.target) === width) return;
           lastWidths.set(entry.target, width);
           fitDisplayMath(entry.target);
+          updateScrollStops(entry.target);
         });
       });
       columns.forEach(function (column) {

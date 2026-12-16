@@ -117,6 +117,7 @@
     "tests/browser/test_motion_switch.py",
     "tests/browser/test_project_stats_runtime.py",
     "tests/browser/test_side_by_side_runtime.py",
+    "tests/browser/test_proposition_layout.py",
     "tests/browser/test_sidebar_runtime.py",
     "tests/browser/test_source_provenance.py",
     "tests/browser/test_style_switcher_layout.py",
