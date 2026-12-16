@@ -69,6 +69,7 @@ def check(args):
     expected = set(map(tuple, args.expect))
     require(len(expected) == len(args.expect), "duplicate expected comparison")
     covered = names(obj["declarations"])
+    folders = {row[0] for row in expected}
     pages = {"Project-Stats/"}
     standard = {"propext", "Classical.choice", "Quot.sound"}
     for row in obj["comparisons"]:
@@ -85,11 +86,23 @@ def check(args):
                 and names(row["permittedAxioms"]) == standard and names(row["axioms"]) <= standard,
                 f"missing proof of {theorem}")
         target = f"Comparator/{folder}/"
-        anchor = "#bp-result-" + digest("\n".join(key).encode())
-        require(row["headline"] == "Project-Stats/" + anchor.replace("bp-result-", "bp-headline-") and row["target"] == target + anchor
+        suffix = digest("\n".join(key).encode())
+        require(row["headline"] == "Project-Stats/#bp-headline-" + suffix
+                and row["target"] == target + "#bp-result-" + suffix
                 and row["href"] == target + "#challenge-file", f"wrong links for {theorem}")
         pages.add(target)
     require(not expected, f"missing comparisons {expected}")
+    project = args.project.resolve(strict=True)
+    for entry in obj["inputs"]:
+        folder = entry["name"]
+        require(folder in folders, f"unexpected or duplicate input {folder}")
+        folders.remove(folder)
+        for field, file in [("challenge", "Challenge.lean"), ("solution", "Solution.lean"),
+                            ("config", "comparator.json")]:
+            path = project / "Comparator" / folder / file
+            require(path.resolve(strict=True) == path and path.is_file()
+                    and digest(path.read_bytes()) == entry[field], f"changed input {path}")
+    require(not folders, f"missing inputs {folders}")
     for page in obj["pages"]:
         path = page["path"]
         require(path in pages, f"unexpected or duplicate page {path}")
@@ -101,6 +114,7 @@ def check(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("site", type=Path)
+    parser.add_argument("--project", type=Path, required=True)
     for key in ["build", "sha256", "con-leche", "con-ron", "lean-version"]:
         parser.add_argument("--" + key, required=True)
     parser.add_argument("--expect", action="append", required=True, nargs=4,

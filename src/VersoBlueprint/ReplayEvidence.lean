@@ -26,7 +26,7 @@ private def requireEvidence (ok : Bool) (reason : String) : IO Unit := do
 /-- A build identifier is public, fresh and supplied by the publication job. -/
 def validateBuild (build : String) : IO Unit :=
   requireEvidence (build.length >= 32 && build.length <= 64 &&
-    build.all fun c => c.isDigit || "abcdef".contains c)
+    build.toList.all fun c => c.isDigit || "abcdef".contains c)
     s!"{evidenceBuildVar} must contain 32 to 64 lowercase hexadecimal digits"
 
 private def checkerData (accepted : AcceptedReplay) : IO (Array Json) := do
@@ -67,7 +67,8 @@ def collect (root : FilePath) (stats : ProjectStats) (sections : Array SiteSecti
   let expected := if rendered.reproducible then r.forReproducible else r
   requireEvidence (rendered == expected && stats.challenges == accepted.challenges &&
     stats.buildSources == .asBuilt && !stats.challenges.isEmpty &&
-    files.size == stats.challenges.size) "missing or stale comparison"
+    files.size == stats.challenges.size && accepted.inputs.size == files.size)
+    "missing or stale comparison"
   let checkers ← checkerData accepted
   let statsPath := statsPageFolder ++ "/"
   requireEvidence ((pageSection? sections statsPageTitle).any (·.link.path == #[statsPageFolder]))
@@ -98,7 +99,17 @@ def collect (root : FilePath) (stats : ProjectStats) (sections : Array SiteSecti
     let (entry, html) ← page root target
     pages := pages.push entry
     let href := target ++ "#" ++ challengeFileId
-    requireEvidence (html.contains s!"id=\"{challengeFileId}\"") s!"missing {href}"
+    let some input := accepted.inputs.find? (·.name == h.name)
+      | throw <| IO.userError s!"Missing replay inputs for {h.name}"
+    let folder := ComparatorLayout.folderOf h.name
+    for (file, id, basename, sha) in
+        [(data.challenge, challengeFileId, ComparatorLayout.challengeFileName, input.challenge),
+         (data.solution, solutionFileId, ComparatorLayout.solutionFileName, input.solution),
+         (data.config, "comparator-config", comparatorConfigFile, input.config)] do
+      let marker := s!"id=\"{id}\" data-bp-source-sha256=\"{sha}\""
+      requireEvidence (file.path == s!"{folder}/{basename}" &&
+        Sha256.hexOfString file.text == sha && (html.splitOn marker).length == 2)
+        s!"missing or changed comparison input {file.path}"
     for t in h.theorems do
       let standing := headlineStanding stats.replay h t
       let verdict := (headlineVerdict t standing stats.replay).1
@@ -129,7 +140,8 @@ def collect (root : FilePath) (stats : ProjectStats) (sections : Array SiteSecti
     ("reproducible", toJson rendered.reproducible), ("declarations", toJson r.declarations),
     ("records", toJson r.records), ("constants", toJson r.constants),
     ("exportBytes", toJson accepted.key.bytes), ("exportKey", toJson accepted.key.hash),
-    ("checkers", toJson checkers), ("comparisons", toJson comparisons), ("pages", toJson pages)]
+    ("inputs", toJson accepted.inputs), ("checkers", toJson checkers),
+    ("comparisons", toJson comparisons), ("pages", toJson pages)]
 
 /-- Commit the completed evidence in one rename and report its digest outside the site. -/
 def publish (root : FilePath) (evidence : Json) : IO Unit := do

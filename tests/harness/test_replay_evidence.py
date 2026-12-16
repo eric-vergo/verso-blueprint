@@ -22,11 +22,12 @@ class PublicationTest(unittest.TestCase):
         self.site = Path(scratch.name)
         self.build = "a" * 32
         self.args = [sys.executable, "-I", "-B", "scripts/check_replay_evidence.py",
-                     str(self.site), "--build", self.build, "--lean-version", "4.36.0"]
+                     str(self.site), "--project", str(self.site / "project"),
+                     "--build", self.build, "--lean-version", "4.36.0"]
         self.data = dict(schema=1, build=self.build, reproducible=False, recorded=False,
                          outcome="accepted", sources="as-built", declarations=["one", "two"],
                          records=12, constants=15, exportBytes=1024, exportKey="b" * 64,
-                         checkers=[], comparisons=[], pages=[])
+                         checkers=[], comparisons=[], pages=[], inputs=[])
         for name in ["con-leche", "con-ron"]:
             sha = digest(name.encode())
             self.args.extend(["--" + name, sha])
@@ -34,6 +35,15 @@ class PublicationTest(unittest.TestCase):
                                                answer="accepted",
                                                declarations=12, exportKey="b" * 64))
         for folder, name in [("One", "one"), ("Two", "two")]:
+            directory = self.site / "project" / "Comparator" / folder
+            directory.mkdir(parents=True)
+            files = {"name": folder}
+            for field, file in [("challenge", "Challenge.lean"), ("solution", "Solution.lean"),
+                                ("config", "comparator.json")]:
+                text = (folder + file).encode()
+                (directory / file).write_bytes(text)
+                files[field] = digest(text)
+            self.data["inputs"].append(files)
             pair = [f"Comparator.{folder}.{kind}" for kind in ["Challenge", "Solution"]]
             self.args.extend(["--expect", folder, *pair, name])
             target = f"Comparator/{folder}/"
@@ -72,7 +82,7 @@ class PublicationTest(unittest.TestCase):
         self.check({**self.data, "sources": "unknown"})
         for field in self.data:
             self.check({k: v for k, v in self.data.items() if k != field})
-        for field in ("checkers", "comparisons", "pages"):
+        for field in ("checkers", "comparisons", "pages", "inputs"):
             rows = self.data[field]
             for i, row in enumerate(rows):
                 other = rows[(i + 1) % len(rows)]
@@ -88,8 +98,20 @@ class PublicationTest(unittest.TestCase):
         self.args = self.args[:-5]
         self.data["comparisons"].pop()
         self.data["pages"].pop()
+        self.data["inputs"].pop()
         self.check(self.data, True)
         self.check({**self.data, "comparisons": []})
+
+    def test_inputs(self):
+        for file in ["Challenge.lean", "Solution.lean", "comparator.json"]:
+            path = self.site / "project" / "Comparator" / "One" / file
+            content = path.read_bytes()
+            path.write_bytes(content + b" ")
+            self.check(self.data)
+            path.unlink()
+            self.check(self.data)
+            path.write_bytes(content)
+        self.check(self.data, True)
 
     def test_theorems(self):
         a, b = self.data["comparisons"]

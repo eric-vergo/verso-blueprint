@@ -6,6 +6,7 @@ Authors: Eric Vergo, Claude (Anthropic)
 import Lean.Util.FoldConsts
 import VersoBlueprint.Axioms
 import VersoBlueprint.BuildRecord
+import VersoBlueprint.DeclarationSource
 import VersoBlueprint.Stats.Collect
 import VersoBlueprint.Stats.ComparatorLayout
 
@@ -791,12 +792,58 @@ def noWorkerText : String :=
   "no program is known that loads the compiled modules in a process of its own: a generator \
     that `lean --run` runs is given one with --kernel-replay-with (`vbp build` passes itself)"
 
+/-- Input bytes for one named comparison. Only digests are published. -/
+structure ComparisonInput where
+  name : String
+  challenge : String
+  solution : String
+  config : String
+deriving BEq, ToJson
+
+/-- Snapshot the files in the layout and check that the configuration in the replay
+request came from this configuration text. -/
+def comparisonInputs (root : System.FilePath) (configs : Array ChallengeConfig) :
+    IO (Array ComparisonInput) := do
+  configs.mapM fun c => do
+    unless ComparatorLayout.isChallengeName c.name do
+      throw <| IO.userError "Invalid publication challenge name"
+    let folder := ComparatorLayout.folderOf c.name
+    let read (file : String) (limit : Nat) := do
+      let path := s!"{folder}/{file}"
+      match ← ComparatorLayout.readLimited (root / path) limit with
+      | .ok text => pure text
+      | .error why => throw <| IO.userError s!"Cannot publish {path}: {why}"
+    let config ← read comparatorConfigFile ComparatorLayout.configLimit
+    let (parsed, errors) := ComparatorLayout.checkConfig
+      s!"{folder}/{comparatorConfigFile}" c.name config
+    unless errors.isEmpty && (toJson parsed).compress == (toJson c).compress do
+      throw <| IO.userError s!"Configuration changed for {c.name}"
+    let challenge ← read ComparatorLayout.challengeFileName ComparatorLayout.leanFileLimit
+    let solution ← read ComparatorLayout.solutionFileName ComparatorLayout.leanFileLimit
+    return {
+      name := c.name, challenge := Sha256.hexOfString challenge
+      solution := Sha256.hexOfString solution, config := Sha256.hexOfString config }
+
+/-- Check the comparison closure against the project at the original replay root. -/
+private def recheckComparison (root : System.FilePath) (layout : WorkspaceLayout)
+    (path : System.SearchPath) (inputs : Array ComparisonInput) : IO Unit := do
+  let configs ← ComparatorLayout.challengesAt root
+  let finder := ModuleFinder.ofLayout root layout.sourceDirs path
+  for c in configs do
+    if let some (_, why) ← sourcesUnavailable? finder c.challengeModule c.solutionModule then
+      throw <| IO.userError s!"Cannot publish {c.name}: {why}"
+  unless (← comparisonInputs root configs) == inputs do
+    throw <| IO.userError "Comparator files changed during replay or rendering"
+
 /-- A successful replay before any reproducible rendering projection. The key identifies
 the export that passed the census and both checks, or matched the acceptance record. -/
 structure AcceptedReplay where
   key : ExportKey
   result : Replay.Result
   challenges : Array Headline
+  inputs : Array ComparisonInput := #[]
+  /-- Reopen the original inputs just before publication. -/
+  recheck : IO Unit := pure ()
 
 /-- The statistics with the kernel replay of the project at `root` (`Informal.Replay`): of the
 Lean declarations `targets` of the site's nodes and of the theorems the project's Comparator
@@ -867,6 +914,9 @@ def ProjectStats.withKernelReplayAt (stats : ProjectStats) (root : System.FilePa
           unavailable := some .modulesNotLoaded, unavailableDetail := some why } }
   let notLoaded (message : String) : ProjectStats :=
     uncompared (noVerdict stats .failed (some message)) message
+  let inputs ← if (← IO.getEnv DeclarationSource.evidenceBuildVar).isSome then
+      comparisonInputs root challenges
+    else pure #[]
   let work ← IO.FS.createTempDir
   let exportFile := work / "export.ndjson"
   let request : ReplayRequest := {
@@ -937,7 +987,11 @@ def ProjectStats.withKernelReplayAt (stats : ProjectStats) (root : System.FilePa
   cleanUp
   if result.outcome == .accepted && !reply.headlines.isEmpty then
     if let some key := reply.prepared?.bind (·.key?) then
-      accepted { key, result, challenges := stats.challenges }
+      let path := config.searchPath.toList ++
+        stats.layout.libraryDirs.toList.map (fun dir : String => root / dir)
+      let recheck := recheckComparison root stats.layout path inputs
+      if !inputs.isEmpty then recheck
+      accepted { key, result, challenges := stats.challenges, inputs, recheck }
   return { stats with replay := some result }
 
 /-- `withKernelReplayAt` for the project in the working directory. Like `refreshWorkspace`,

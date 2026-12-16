@@ -208,6 +208,7 @@ def fileCode (file : ComparatorFile) (mod : Name)
 def fileSectionHtml {m : Type → Type} [Monad m] [MonadLiftT IO m] (title : String) (file : ComparatorFile)
     (lean? : Option (Name × Option SubVerso.Highlighting.Highlighted)) (id : String) :
     Verso.Doc.Html.HtmlT Verso.Genre.Manual m Output.Html := do
+  let evidence ← (IO.getEnv evidenceBuildVar : IO _)
   let pathHtml : Output.Html := match file.href with
     | some href => .seq #[
         .element "a" #[("href", href), ("class", "bp_comparator_source_link")] (.element "code" #[] (txt file.path)),
@@ -217,6 +218,11 @@ def fileSectionHtml {m : Type → Type} [Monad m] [MonadLiftT IO m] (title : Str
     | some why, _ => pure (el "p" "bp_comparator_missing" (txt s!"The file cannot be shown: {why}."))
     | Option.none, some (mod, supplied) => do
       let (code, full) ← (fileCode file mod supplied : IO _)
+      let (code, full) := if evidence.isSome && code.toString != file.text then
+          (Informal.CodeSite.Highlight.highlightPlain file.text, false)
+        else (code, full)
+      if evidence.isSome && code.toString != file.text then
+        liftM (m := IO) <| throw <| IO.userError s!"Cannot display exact text of {file.path}"
       let rendered ← Informal.ExternalCode.renderSourceWithPageHovers code "bp_comparator_source"
       -- every token with a hover is reachable by the keyboard: the page's hovers open on focus
       let rendered := match rendered with
@@ -231,7 +237,9 @@ def fileSectionHtml {m : Type → Type} [Monad m] [MonadLiftT IO m] (title : Str
   pure <| el "section" "bp_comparator_file" (.seq #[
       el "h2" "bp_comparator_file_title" (txt title),
       el "p" "bp_comparator_file_path" pathHtml,
-      body]) #[("id", id), ("data-bp-own-target", "")]
+      body]) (#[("id", id)] ++
+        (if evidence.isSome then #[("data-bp-source-sha256", Informal.Sha256.hexOfString file.text)]
+         else #[]) ++ #[("data-bp-own-target", "")])
 
 /-- The links of a challenge's page: the dependency graph's node of each judged theorem, the
 Project Stats page, and the run that built the site. -/

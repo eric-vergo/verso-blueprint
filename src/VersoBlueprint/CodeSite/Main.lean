@@ -143,6 +143,28 @@ def load (data root : FilePath) : IO (Project × Std.HashMap Lean.Name String) :
         sources := sources.insert m.module text
   return ({ project with modules }, sources)
 
+/-- Recheck the files used for compiled-code excerpts at the explicit project root.
+The producer of the declaration names, ranges and occurrences is trusted. -/
+def validateExcerpts (root : FilePath) (project : Project)
+    (sources : Std.HashMap Lean.Name String) : IO Unit := do
+  for m in project.modules do
+    if m.declarations.isEmpty then continue
+    let some text := sources[m.module]?
+      | throw <| IO.userError s!"Missing source for {m.module}"
+    let file ← IO.ofExcept (← projectSourceFile root m.source)
+    unless (← IO.FS.readFile file) == text do
+      throw <| IO.userError s!"Source changed during publication for {m.module}"
+    for decl in m.declarations do
+      if (excerpt? (some text) decl).isNone then
+        throw <| IO.userError s!"Missing source excerpt for {decl.name}"
+  for change in ← sourceChangesOf root project sources.get? do
+    throw <| IO.userError s!"Cannot publish {change.place}: {change.text}"
+
+private def outputPath : List String → FilePath → FilePath
+  | "--output" :: path :: rest, _ => outputPath rest path
+  | _ :: rest, path => outputPath rest path
+  | [], path => path
+
 /-- Generate the site of the data at `data` for the project at `root`; `args` are the
 generator's own flags. Without `compare` the headline's comparison is left out; with
 `challengeNotBuilt?` too, and every headline says why (`headlinesOf`). With `kernelReplay` the
@@ -154,7 +176,13 @@ def generate (data root : FilePath) (title? : Option String) (args : List String
     (challengeNotBuilt? : Option String := none) (kernelReplay : Bool := true)
     (graphRouting : Informal.Graph.GraphRouting := .bundled) : IO UInt32 := do
   let root ← try IO.FS.realPath root catch _ => pure root
+  Commands.challengeCodeRef.set #[]
+  ReplayEvidence.clear (outputPath args "_out" / "html-multi")
+  let strict ← DeclarationSource.publicationMode
+  if let some build ← IO.getEnv Commands.evidenceBuildVar then ReplayEvidence.validateBuild build
   let (project, sources) ← load data root
+  let validate := validateExcerpts root project sources
+  if strict then validate
   let project := { project with title := title? <|> project.title }
   let hovers : Lean.NameMap Hover := project.hovers.foldl (init := {}) fun acc h => acc.insert h.name h
   let ctx : RenderContext := { hovers, sourceBase? := ← sourceBaseOf? root }
@@ -172,11 +200,13 @@ def generate (data root : FilePath) (title? : Option String) (args : List String
   let model ← modelOf root project state headlines
   let model := { model with stats := { model.stats with sourceChanged := changes } }
   -- the replay is of the project at `root`, which need not be the working directory
+  let accepted ← IO.mkRef (none : Option Stats.AcceptedReplay)
   let model ← if kernelReplay then
       let config ← replayConfigOf root model.stats.layout
       let nodeOf (name : Lean.Name) := if known.contains name then some name else none
       let stats ← model.stats.withKernelReplayAt root model.replayTargets
         (config? := some config) (compare := compare) (nodeOf := nodeOf)
+        (accepted := fun replay => accepted.set (some replay))
       pure { model with stats }
     else pure model
   -- a headline is about the compiled modules: checked against the sources the site shows once
@@ -195,7 +225,7 @@ def generate (data root : FilePath) (title? : Option String) (args : List String
       let occurrences := (project.modules.find? (·.module == mod)).map
         (·.declarations.flatMap (·.occurrences))
       some (Highlight.highlight text ⟨0, 0⟩ (occurrences.getD #[]) hovers))
-    (projectRoot? := some root)
+    (projectRoot? := some root) (compiled? := some (← accepted.get, validate))
 
 /-- `vbp code-site` (see the module docstring). -/
 def main (args : List String) : IO UInt32 := do

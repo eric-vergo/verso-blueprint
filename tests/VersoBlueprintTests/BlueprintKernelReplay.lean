@@ -6,6 +6,7 @@ Authors: Eric Vergo, Claude (Anthropic)
 import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprint.Stats.Comparator
 import VersoBlueprint.PreviewManifest
+import VersoBlueprint.CodeSite.Main
 import VersoBlueprint.ReplayView
 import VersoBlueprintTests.ComparatorFixtures.Match.Solution
 import VersoBlueprintTests.ComparatorFixtures.Forged.Solution
@@ -1839,15 +1840,34 @@ private def publication (root packageDir : System.FilePath) : IO Unit := do
     permittedAxioms := some #[``propext, ``Quot.sound, ``Classical.choice]
     theorems := #[{ name := `Example.simpleResult, solution := .same, sorryFree := some true
                     axiomsPermitted := some true, conditionsMet := true }] }
+  let cfg := Json.mkObj [
+    ("challenge_module", toJson h.challengeModule), ("solution_module", toJson h.solutionModule),
+    ("theorem_names", toJson (h.theorems.map (·.name))),
+    ("permitted_axioms", toJson h.permittedAxioms)]
   let data : ChallengePageData := {
     name := h.name, challengeModule := h.challengeModule, solutionModule := h.solutionModule
-    challenge := { path := "challenge" }, solution := { path := "solution" }
-    config := { path := "config" } }
+    challenge := { path := "Comparator/Example/Challenge.lean"
+                   text := "theorem Example.simpleResult : True := by sorry" }
+    solution := { path := "Comparator/Example/Solution.lean"
+                  text := "theorem Example.simpleResult : True := by trivial" }
+    config := { path := "Comparator/Example/comparator.json", text := cfg.compress } }
+  let project := root / "project"
+  IO.FS.createDirAll (project / "Comparator" / h.name)
+  for file in #[data.challenge, data.solution, data.config] do
+    IO.FS.writeFile (project / file.path) file.text
+  let (request, _) := ComparatorLayout.checkConfig data.config.path h.name data.config.text
+  let inputs ← comparisonInputs project #[request]
+  -- An ordinary edit between comparison and the highlighter's read invalidates the inputs.
+  for file in #[data.challenge, data.solution, data.config] do
+    IO.FS.writeFile (project / file.path) (file.text ++ " ")
+    if (← comparisonInputs project #[request]) == inputs then
+      throw <| IO.userError s!"missed change to {file.path}"
+    IO.FS.writeFile (project / file.path) file.text
   let sections : Array SiteSection := #[
     { title := statsPageTitle, depth := 1, link := { path := #[statsPageFolder], htmlId := default } },
     { title := h.name, depth := 2, link := { path := #["Comparator", h.name], htmlId := default } }]
   let stats : ProjectStats := { challenges := #[h], replay := some result.forReproducible }
-  let accepted : AcceptedReplay := { key, result, challenges := #[h] }
+  let accepted : AcceptedReplay := { key, result, inputs, challenges := #[h] }
   let view : StatsPageView := {
     stats, challengeHrefs := #[(h.name, "Comparator/Example/#Example")]
     evidenceBuild := some build }
@@ -1863,11 +1883,25 @@ private def publication (root packageDir : System.FilePath) : IO Unit := do
   IO.FS.createDirAll dir
   IO.FS.createDirAll (root / statsPageFolder)
   let headline := (statsPageHtml view).render
-  let target := (challengeBandHtml view h false false).render ++ "<div id=\"challenge-file\"></div>"
+  let marker (id : String) (file : ComparatorFile) :=
+    s!"<section id=\"{id}\" data-bp-source-sha256=\"{Sha256.hexOfString file.text}\"></section>"
+  let target := (challengeBandHtml view h false false).render ++
+    marker challengeFileId data.challenge ++ marker solutionFileId data.solution ++
+    marker "comparator-config" data.config
   IO.FS.writeFile (root / statsPageFolder / "index.html") headline
   IO.FS.writeFile (dir / "index.html") target
   let collect := ReplayEvidence.collect root stats sections build accepted #[data]
   let evidence ← collect
+  let changed (f : ComparatorFile) := { f with text := f.text ++ " " }
+  let missing (f : ComparatorFile) := { f with missing := some "missing" }
+  for mutate in [changed, missing] do
+    for bad in #[{ data with challenge := mutate data.challenge },
+        { data with solution := mutate data.solution }, { data with config := mutate data.config }] do
+      let passed ← try
+        discard <| ReplayEvidence.collect root stats sections build accepted #[bad]
+        pure true
+      catch _ => pure false
+      if passed then throw <| IO.userError "accepted a different comparison input"
   let reused := { result with
     recorded := true, checkers := checkers.map fun c => { c with declarations := none } }
   let recorded ← ReplayEvidence.collect root stats sections build
@@ -1878,7 +1912,8 @@ private def publication (root packageDir : System.FilePath) : IO Unit := do
   let output ← IO.Process.output {
     cmd := "python3"
     args := #["-I", "-B", (packageDir / "scripts/check_replay_evidence.py").toString,
-      root.toString, "--build", build, "--sha256", Sha256.hexOfString evidence.compress,
+      root.toString, "--project", project.toString, "--build", build,
+      "--sha256", Sha256.hexOfString evidence.compress,
       "--lean-version", "test", "--con-leche", Sha256.hexOfString "con-leche",
       "--con-ron", Sha256.hexOfString "con-ron", "--expect", h.name,
       h.challengeModule.toString, h.solutionModule.toString, "Example.simpleResult"] }
@@ -1901,6 +1936,47 @@ private def publication (root packageDir : System.FilePath) : IO Unit := do
   try
     publication root (← packageRoot)
     return true
+  finally IO.FS.removeDirAll root
+
+-- A compiled-code site can describe a different project from the current working directory.
+-- Keep its source snapshot and its module build record current through publication.
+/-- info: true -/
+#guard_msgs in
+#eval show IO Bool from do
+  let root ← IO.FS.createTempDir
+  try
+    let text := "def publishedExample := 1\n"
+    let range : CodeSite.Range := ⟨⟨0, 0⟩, ⟨0, 25⟩⟩
+    let project : CodeSite.Project := { modules := #[
+      { module := `Example, source := "Example.lean"
+        declarations := #[{ name := `publishedExample, kind := "def", range := some range }] }] }
+    let source := root / "Example.lean"
+    let lib := root / ".lake/build/lib/lean"
+    IO.FS.createDirAll lib
+    IO.FS.writeFile source text
+    let compiled := "compiled".toUTF8
+    IO.FS.writeBinFile (lib / "Example.olean") compiled
+    let record := Json.mkObj [
+      ("inputs", toJson #[("Example.lean", lakeTextHash text)]),
+      ("outputs", Json.mkObj [("o", toJson (lakeBytesHash compiled ++ ".olean"))])]
+    IO.FS.writeFile (lib / "Example.trace") record.compress
+    let check := fun sources => do
+      try
+        CodeSite.validateExcerpts root project sources
+        pure true
+      catch _ => pure false
+    let sources : Std.HashMap Name String := ({} : Std.HashMap Name String).insert `Example text
+    unless ← check sources do return false
+    if ← check {} then return false
+    IO.FS.writeFile source (text ++ " ")
+    if ← check sources then return false
+    if ← check (sources.insert `Example (text ++ " ")) then return false
+    IO.FS.writeFile source text
+    IO.FS.writeFile (lib / "Example.olean") "other"
+    if ← check sources then return false
+    IO.FS.writeBinFile (lib / "Example.olean") compiled
+    IO.FS.removeFile source
+    return !(← check sources)
   finally IO.FS.removeDirAll root
 
 end Verso.VersoBlueprintTests.BlueprintKernelReplay
