@@ -14,7 +14,8 @@
  * "bp-sidebar-pending" (set by an inline head script) keeps Verso's list out of
  * sight. Each row with entries below it has a disclosure button
  * (aria-expanded, aria-controls) out of the Tab order; the title is a link and
- * the row's one Tab stop. By default parts are open, and so is every entry
+ * the row's one Tab stop. It exposes the same disclosure state and the arrow keys.
+ * By default parts are open, and so is every entry
  * above the current page; the rows the reader opens or closes, and the
  * sidebar's scroll position, are kept for the site in sessionStorage under
  * keys ending in the normalized address of the site’s home page. On a
@@ -403,6 +404,8 @@
       const button = item.querySelector(":scope > .bp_tree_row > .bp_tree_toggle");
       const group = item.querySelector(":scope > .bp_tree_group");
       if (!button || !group) return;
+      const link = item.querySelector(":scope > .bp_tree_row > .bp_tree_link");
+      link.setAttribute("aria-expanded", open ? "true" : "false");
       button.setAttribute("aria-expanded", open ? "true" : "false");
       group.hidden = !open;
     }
@@ -449,6 +452,9 @@
       // one stop per row for Tab: the row's link; the arrow keys open and close the row
       button.tabIndex = -1;
       button.setAttribute("aria-controls", groupId);
+      link.setAttribute("aria-controls", groupId);
+      link.setAttribute("aria-keyshortcuts", "ArrowRight ArrowLeft");
+      link.setAttribute("aria-description", "Right arrow to expand, Left arrow to collapse.");
       button.setAttribute("aria-label", (title.textContent || "").trim());
       row.appendChild(button);
       row.appendChild(link);
