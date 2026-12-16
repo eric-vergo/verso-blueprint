@@ -133,8 +133,8 @@ also checked again in Lean's kernel, with everything they depend on
 (`Stats.ProjectStats.withKernelReplay`); statistics that carry no replay make the pages say
 what the compiled files report, and no more.
 -/
-def RenderModel.refreshStats (model : RenderModel) (kernelReplay : Bool := false) :
-    IO RenderModel := do
+def RenderModel.refreshStats (model : RenderModel) (kernelReplay : Bool := false)
+    (accepted : Stats.AcceptedReplay → IO Unit := fun _ => pure ()) : IO RenderModel := do
   let stats ← model.stats.refreshWorkspace
   -- a Blueprint's modules against what their build records said when it was elaborated; a site
   -- from compiled-code data has made that comparison itself (`CodeSite.sourceChangesOf`)
@@ -145,7 +145,7 @@ def RenderModel.refreshStats (model : RenderModel) (kernelReplay : Bool := false
     -- what the Blueprint was elaborated against (a module that only imports such a module is)
     DeclarationSource.excludeModules (changes.filter (!·.isImported) |>.map (·.module))
     pure <| { model with stats }.withSourceChanges changes
-  let stats ← if kernelReplay then model.stats.withKernelReplay model.replayTargets
+  let stats ← if kernelReplay then model.stats.withKernelReplay model.replayTargets accepted
     else pure model.stats
   -- a headline is about the compiled modules: checked against the sources as they read now
   let stats ← stats.withHeadlineSourcesNow

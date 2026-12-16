@@ -1802,8 +1802,16 @@ info: [("CmpMatch.double_eq", true, [], "proved"),
   let base ← config (dir / "record.json")
   let judge (scenario : String) (theorems : Array Name) : CoreM _ := do
     let (root, challenge) ← challengeRoot dir scenario theorems
+    let accepted ← IO.mkRef (none : Option AcceptedReplay)
     let stats ← ({} : ProjectStats).withKernelReplayAt root #[] (config? := some base)
-      (challenges? := some #[challenge])
+      (challenges? := some #[challenge]) (accepted := fun r => accepted.set (some r))
+    match ← accepted.get with
+    | some replay =>
+      unless scenario == "Match" && some replay.result == stats.replay &&
+          replay.challenges == stats.challenges && replay.key.bytes > 0 &&
+          replay.key.hash.length == 64 && !replay.result.recorded do
+        throwError "unexpected publication replay"
+    | none => unless scenario == "Forged" do throwError "missing publication replay"
     let some h := stats.challenges[0]? | throwError "no headline"
     return h.theorems.toList.map fun t =>
       (t.name.toString, t.conditionsMet, t.axioms.toList.map (·.toString),
@@ -1813,5 +1821,78 @@ info: [("CmpMatch.double_eq", true, [], "proved"),
   IO.FS.removeDirAll dir
   IO.println (repr honest)
   IO.println (repr forged)
+
+-- A synthetic accepted comparison exercises the renderer and consumer together. The replay
+-- fixture above exercises the handoff from the actual checkers.
+private def publication (root packageDir : System.FilePath) : IO Unit := do
+  let build := Sha256.hexOfString "publication"
+  let key := ExportKey.of "export".toUTF8
+  let checkers := Replay.checkerNames.map fun name =>
+    ({ name, version := some "test", sha256 := some (Sha256.hexOfString name),
+       answer := .accepted, declarations := some 1 } : Replay.CheckerRun)
+  let result : Replay.Result := {
+    outcome := .accepted, declarations := #[`Example.simpleResult], version := some "test",
+    checkers, records := 1, constants := 1 }
+  let h : Headline := {
+    name := "Example", challengeModule := `Comparator.Example.Challenge
+    solutionModule := `Comparator.Example.Solution
+    permittedAxioms := some #[``propext, ``Quot.sound, ``Classical.choice]
+    theorems := #[{ name := `Example.simpleResult, solution := .same, sorryFree := some true
+                    axiomsPermitted := some true, conditionsMet := true }] }
+  let data : ChallengePageData := {
+    name := h.name, challengeModule := h.challengeModule, solutionModule := h.solutionModule
+    challenge := { path := "challenge" }, solution := { path := "solution" }
+    config := { path := "config" } }
+  let sections : Array SiteSection := #[
+    { title := statsPageTitle, depth := 1, link := { path := #[statsPageFolder], htmlId := default } },
+    { title := h.name, depth := 2, link := { path := #["Comparator", h.name], htmlId := default } }]
+  let stats : ProjectStats := { challenges := #[h], replay := some result.forReproducible }
+  let accepted : AcceptedReplay := { key, result, challenges := #[h] }
+  let view : StatsPageView := {
+    stats, challengeHrefs := #[(h.name, "Comparator/Example/#Example")]
+    evidenceBuild := some build }
+  let dir := root / "Comparator" / h.name
+  IO.FS.createDirAll dir
+  IO.FS.createDirAll (root / statsPageFolder)
+  let headline := (statsPageHtml view).render
+  let target := (challengeBandHtml view h false false).render ++ "<div id=\"challenge-file\"></div>"
+  IO.FS.writeFile (root / statsPageFolder / "index.html") headline
+  IO.FS.writeFile (dir / "index.html") target
+  let collect := ReplayEvidence.collect root stats sections build accepted #[data]
+  let evidence ← collect
+  let reused := { result with
+    recorded := true, checkers := checkers.map fun c => { c with declarations := none } }
+  let recorded ← ReplayEvidence.collect root stats sections build
+    { accepted with result := reused } #[data]
+  unless (recorded.getObjValAs? Bool "recorded").toOption == some true do
+    throw <| IO.userError "reproducible output hid record reuse"
+  IO.FS.writeFile (root / ReplayEvidence.filename) evidence.compress
+  let output ← IO.Process.output {
+    cmd := "python3"
+    args := #["-I", "-B", (packageDir / "scripts/check_replay_evidence.py").toString,
+      root.toString, "--build", build, "--sha256", Sha256.hexOfString evidence.compress,
+      "--lean-version", "test", "--con-leche", Sha256.hexOfString "con-leche",
+      "--con-ron", Sha256.hexOfString "con-ron", "--expect", h.name,
+      h.challengeModule.toString, h.solutionModule.toString, "Example.simpleResult"] }
+  unless output.exitCode == 0 do throw <| IO.userError output.stderr
+  ReplayEvidence.clear root
+  if ← (root / ReplayEvidence.filename).pathExists then throw <| IO.userError "stale receipt"
+  for invalid in ["", target ++ target, target.replace build "old",
+      target.replace "Comparator/Example/" "Comparator/Other/"] do
+    IO.FS.writeFile (dir / "index.html") invalid
+    let passed ← try
+      let _ ← collect
+      pure true
+    catch _ => pure false
+    if passed then throw <| IO.userError "accepted an invalid comparison page"
+
+/-- info: true -/
+#guard_msgs in
+#eval show CoreM Bool from do
+  let root ← IO.FS.createTempDir
+  try
+    publication root (← packageRoot)
+    return true
+  finally IO.FS.removeDirAll root
 
 end Verso.VersoBlueprintTests.BlueprintKernelReplay

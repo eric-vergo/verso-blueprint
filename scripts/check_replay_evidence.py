@@ -59,10 +59,13 @@ def check(args):
                                                  ("con-ron", args.con_ron)]):
         require(run["name"] == name and re.fullmatch("[a-f0-9]{64}", sha)
                 and run["sha256"] == sha and run["answer"] == "accepted"
+                and args.lean_version and run["version"] == args.lean_version
                 and run["exportKey"] == obj["exportKey"]
                 and type(run["declarations"]) is int
                 and run["declarations"] >= obj["records"], f"missing acceptance by {name}")
 
+    require(type(obj["comparisons"]) is list and type(obj["pages"]) is list,
+            "invalid comparison or page list")
     expected = set(map(tuple, args.expect))
     require(len(expected) == len(args.expect), "duplicate expected comparison")
     covered = names(obj["declarations"])
@@ -83,7 +86,7 @@ def check(args):
                 f"missing proof of {theorem}")
         target = f"Comparator/{folder}/"
         anchor = "#bp-result-" + digest("\n".join(key).encode())
-        require(row["headline"] == "Project-Stats/" + anchor and row["target"] == target + anchor
+        require(row["headline"] == "Project-Stats/" + anchor.replace("bp-result-", "bp-headline-") and row["target"] == target + anchor
                 and row["href"] == target + "#challenge-file", f"wrong links for {theorem}")
         pages.add(target)
     require(not expected, f"missing comparisons {expected}")
@@ -98,7 +101,7 @@ def check(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("site", type=Path)
-    for key in ["build", "sha256", "con-leche", "con-ron"]:
+    for key in ["build", "sha256", "con-leche", "con-ron", "lean-version"]:
         parser.add_argument("--" + key, required=True)
     parser.add_argument("--expect", action="append", required=True, nargs=4,
                         metavar=("FOLDER", "CHALLENGE", "SOLUTION", "THEOREM"))

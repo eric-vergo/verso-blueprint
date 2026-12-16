@@ -22,7 +22,7 @@ class PublicationTest(unittest.TestCase):
         self.site = Path(scratch.name)
         self.build = "a" * 32
         self.args = [sys.executable, "-I", "-B", "scripts/check_replay_evidence.py",
-                     str(self.site), "--build", self.build]
+                     str(self.site), "--build", self.build, "--lean-version", "4.36.0"]
         self.data = dict(schema=1, build=self.build, reproducible=False, recorded=False,
                          outcome="accepted", sources="as-built", declarations=["one", "two"],
                          records=12, constants=15, exportBytes=1024, exportKey="b" * 64,
@@ -30,7 +30,8 @@ class PublicationTest(unittest.TestCase):
         for name in ["con-leche", "con-ron"]:
             sha = digest(name.encode())
             self.args.extend(["--" + name, sha])
-            self.data["checkers"].append(dict(name=name, sha256=sha, answer="accepted",
+            self.data["checkers"].append(dict(name=name, version="4.36.0", sha256=sha,
+                                               answer="accepted",
                                                declarations=12, exportKey="b" * 64))
         for folder, name in [("One", "one"), ("Two", "two")]:
             pair = [f"Comparator.{folder}.{kind}" for kind in ["Challenge", "Solution"]]
@@ -42,7 +43,7 @@ class PublicationTest(unittest.TestCase):
                 theorem=name, verdict="proved", solution="same", sorryFree=True,
                 conditionsMet=True, axiomsPermitted=True, axioms=["propext"],
                 permittedAxioms=["propext", "Quot.sound", "Classical.choice"],
-                axiomsNotAllowed=[], headline="Project-Stats/#" + anchor,
+                axiomsNotAllowed=[], headline="Project-Stats/#" + anchor.replace("bp-result-", "bp-headline-"),
                 target=target + "#" + anchor, href=target + "#challenge-file"))
         for path in ["Project-Stats/", "Comparator/One/", "Comparator/Two/"]:
             page = self.site / path / "index.html"
@@ -59,6 +60,8 @@ class PublicationTest(unittest.TestCase):
 
     def test_build(self):
         self.check(self.data, True)
+        self.check({**self.data, "reproducible": True}, True)
+        self.check({**self.data, "reproducible": True, "recorded": True})
         self.check(self.data, sha="0" * 64)
         self.check({**self.data, "build": "c" * 32})
         self.check({**self.data, "schema": True})
@@ -81,6 +84,13 @@ class PublicationTest(unittest.TestCase):
         (self.site / "Comparator/One/index.html").unlink()
         self.check(self.data)
 
+    def test_single_challenge(self):
+        self.args = self.args[:-5]
+        self.data["comparisons"].pop()
+        self.data["pages"].pop()
+        self.check(self.data, True)
+        self.check({**self.data, "comparisons": []})
+
     def test_theorems(self):
         a, b = self.data["comparisons"]
         for key, value in dict(theorem="unrelated", challenge=b["challenge"],
@@ -94,7 +104,7 @@ class PublicationTest(unittest.TestCase):
     def test_checkers(self):
         a, b = self.data["checkers"]
         for key, value in dict(name=b["name"], sha256=b["sha256"], exportKey="0" * 64,
-                               answer="rejected", declarations=11).items():
+                               answer="rejected", version="other", declarations=11).items():
             self.check({**self.data, "checkers": [{**a, key: value}, b]})
 
 
