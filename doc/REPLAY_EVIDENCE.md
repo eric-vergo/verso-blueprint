@@ -40,6 +40,31 @@ from the files being checked. The identifier is public correlation data.
 The digest has no authentication on its own. Trust in the build process, its
 inputs and the channel that conveys the digest is essential.
 
+## Promoting a staged site
+
+On macOS or Linux, copy the generated site into `$stage/html-multi` under
+a private directory created inside `$parent`. Use paths without symbolic
+links or `..`. Before checking the copy, record the directory identities.
+
+```sh
+promoter="$blueprint/scripts/promote_site.py"
+identity=$(python3 -I -B "$promoter" "$stage" "$parent/html-multi" --identify) || exit 1
+```
+
+Run the evidence verifier above on `$stage/html-multi` and require a successful
+`lake exe vbp check --site "$stage/html-multi"` report. Only after all checks
+pass, promote the copy.
+
+```sh
+python3 -I -B "$promoter" "$stage" "$parent/html-multi" --expect "$identity" || exit 1
+```
+
+The helper compares device and inode numbers for the parent, private directory
+and staged site. It requires an exclusive rename so even an empty preview
+that appears during promotion survives. Keep these directories and the checked
+contents stable in the trusted job. The helper checks directory identities only.
+The caller retains responsibility for content checks and private directory cleanup.
+
 ## Source checks and replay
 
 `VERSO_BLUEPRINT_EVIDENCE_BUILD` enables strict declaration source checks.
@@ -121,6 +146,7 @@ lake build vbp subverso-extract-mod
 lake env bash tests/integration/check_declaration_source.sh
 lake env bash tests/integration/check_replay_evidence.sh
 python3 -I -B tests/harness/test_replay_evidence.py
+python3 -I -B tests/harness/test_promote_site.py
 ```
 
 The replay test uses the installed checkers and builds a small local project
