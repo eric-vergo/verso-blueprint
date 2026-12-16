@@ -85,6 +85,7 @@
     "tests/VersoBlueprintTests/BlueprintReplayWording.lean",
     "tests/VersoBlueprintTests/BlueprintSideBySide.lean",
     "tests/VersoBlueprintTests/BlueprintSidebar.lean",
+    "tests/VersoBlueprintTests/PublicXref.lean",
     "tests/VersoBlueprintTests/BlueprintStaticMath.lean",
     "tests/VersoBlueprintTests/BlueprintStats.lean",
     "tests/VersoBlueprintTests/BlueprintStatsPage.lean",

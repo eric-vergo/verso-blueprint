@@ -31,6 +31,7 @@ import VersoBlueprint.Lib.PreviewSource
 import VersoBlueprint.PreviewCache
 import VersoBlueprint.PreviewManifest.Cli
 import VersoBlueprint.PreviewManifest.ExternalMarkupRender
+import VersoBlueprint.PreviewManifest.PublicXref
 import VersoBlueprint.PreviewRender
 import VersoBlueprint.RenderModel
 import VersoBlueprint.ReplayEvidence
@@ -1920,61 +1921,11 @@ def schemaJson : Json :=
 private def jsonPretty (json : Json) : String :=
   json.render.pretty 80
 
-private def xrefExcludedDomainNames : Array Name :=
-  Informal.TraversalIndex.allSpecs.filterMap fun spec =>
-    match spec.kind with
-    | .semanticDomain => none
-    | .internalIndex | .runtimeCache | .accumulator => some spec.name
-
-private def isPublicXrefDomain (name : Name) : Bool :=
-  !xrefExcludedDomainNames.any (· == name)
-
-private def publicXrefDomains (state : TraverseState) :
-    Verso.NameMap Verso.Multi.Domain := Id.run do
-  let mut publicDomains : Verso.NameMap Verso.Multi.Domain := {}
-  for (name, domain) in state.domains do
-    if isPublicXrefDomain name then
-      let domain := if name == Informal.TraversalIndex.Nodes.domainName then
-        { domain with objects := domain.objects.filterMap fun _ obj => do
-            if obj.ids.isEmpty then none else do
-              let node ← (fromJson? (α := Informal.RenderNode) obj.data).toOption
-              -- Public links need resolved node metadata, not code rendering payloads.
-              let canonical := Informal.TraversalIndex.Nodes.resolveCanonical state node
-              let data : Informal.BlockData := { canonical with codeData := none }
-              let target ← Informal.TraversalIndex.Nodes.target? state node.label
-              some { obj with data := toJson data, ids := { target } } }
-        else domain
-      publicDomains := publicDomains.insert! name domain
-  publicDomains
-
-def buildPublicXrefJson (state : TraverseState) : Json :=
-  Verso.Multi.xrefJson (publicXrefDomains state) state.externalTags
-
-private def replaceFindPageXref (html xrefJson : String) : Option String :=
-  let marker := "window.xref = "
-  match html.splitOn marker with
-  | before :: afterMarkerPart :: afterMarkerParts =>
-      let afterMarker := String.intercalate marker (afterMarkerPart :: afterMarkerParts)
-      match afterMarker.splitOn Verso.Genre.Manual.find.js with
-      | _oldJson :: afterFindJsPart :: afterFindJsParts =>
-          some <|
-            before ++ marker ++ xrefJson ++ ";\n" ++
-            Verso.Genre.Manual.find.js ++
-            String.intercalate Verso.Genre.Manual.find.js (afterFindJsPart :: afterFindJsParts)
-      | _ => none
-  | _ => none
-
+/-- Write public domains and keep the finder in sync with them in either output format. -/
 def emitPublicXref (mode : Mode) (logError : String → IO Unit) (cfg : Verso.Genre.Manual.Config)
     (state : TraverseState) : IO Unit := do
   let outDir := outDirForMode cfg mode
-  let json := (buildPublicXrefJson state).compress
-  IO.FS.writeFile (outDir / "xref.json") json
-  let findIndex := outDir / "find" / "index.html"
-  if ← findIndex.pathExists then
-    let html ← IO.FS.readFile findIndex
-    match replaceFindPageXref html json with
-    | some html => IO.FS.writeFile findIndex html
-    | none => logError s!"Blueprint xref filter: could not find embedded xref payload in {findIndex}"
+  writePublicXref outDir logError state
 
 private structure BlockHeadingParts where
   caption : String
