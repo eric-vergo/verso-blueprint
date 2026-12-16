@@ -58,12 +58,14 @@ html:has(meta[name="verso-blueprint-sidebar"]) #toc .split-tocs {
   padding: 0 0.6rem 0 0.4rem;
 }
 
-/* The book table of contents becomes a flat list of chapters. */
+/* The book table of contents becomes a flat list of chapters. It is always open: the repeated
+   classes outrank Verso's rule that hides a list whose toggle is off, as the book's is on the
+   pages below a chapter. */
 html:has(meta[name="verso-blueprint-sidebar"]) #toc .split-toc.book > .title {
   display: none;
 }
 
-html:has(meta[name="verso-blueprint-sidebar"]) #toc .split-toc.book > table,
+html:has(meta[name="verso-blueprint-sidebar"]) #toc .split-toc.split-toc.book.book > table,
 html:has(meta[name="verso-blueprint-sidebar"]) #toc .split-toc.book > table > tbody {
   display: block;
   border-left: 0;
