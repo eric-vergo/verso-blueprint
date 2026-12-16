@@ -6,12 +6,8 @@ open Lake DSL
 -- tag plus the fork's manual features (dark theme, page-tag anchors, raw HTML in docstrings).
 require verso from git "https://github.com/eric-vergo/verso"@"94cea086b880f61f5b3847d30151b8e5f80e1259"
 require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"v4.36.0"
--- Side-by-side nodes need `SubVerso.Module.findDecl?`, which is not in an upstream
--- SubVerso release. The commit below is on the branch `release/verso-v4.36.0` of
--- the eric-vergo/subverso fork: upstream's `verso-v4.36.0` tag (the SubVerso that
--- Verso v4.36.0 builds with) plus the lookup. Return to the upstream tag once a
--- release carries the lookup.
-require subverso from git "https://github.com/eric-vergo/subverso"@"4e04c61d96960d5a1461c6c870572ccb8b45a495"
+-- Side-by-side nodes use the declaration index in the stable SubVerso fork.
+require subverso from git "https://github.com/eric-vergo/subverso"@"81e03c895050c0db85c1931d5b783c08bc612ae7"
 require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.120"
 require lean_vir from git "https://github.com/ejgallego/lean-vir"@"64497b98aaa39378bc581f2f1e87c4412e2d4154"
 -- Typesets blueprint math when the site is built (`VersoBlueprint.StaticMath`).
