@@ -1741,11 +1741,38 @@ layout on:
 - Display formulas wider than the left column are set smaller to fit (down to
   70%); wider ones scroll inside the column.
 
+#### Declaration source checks
+
 Declaration sources come from SubVerso's per-module highlighted JSON. Before
 rendering, the generator runs `lake build +<Module>:highlighted` once for every
 workspace module that declares a referenced declaration; Lake caches the result
 per module, so only changed modules are highlighted again. The first build of a
 large project can take a while: highlighting re-elaborates each such module.
+
+On each request, including a resident rebuild, the generator asks Lake for the
+highlighted modules. If the command fails, the generator discards the whole
+batch. A successful request can reuse a module's declaration index when the
+JSON is identical. The generator checks the current file against the source
+hash captured at elaboration and compares the highlighted text with that file.
+Both comparisons normalize Windows line endings. It also checks the declaration
+name, file and range. An unnamed command such as an anonymous instance needs
+the name and range recorded during elaboration and an exact command range.
+
+A preview keeps the signature and gives the reason when it cannot show the
+source. Fix the reported problem and build again. For a side-by-side site,
+enable `sideBySide := true` in the generator and use this command to prepare
+the publication output.
+
+```sh
+VERSO_BLUEPRINT_PUBLICATION=1 lake exe vbp build
+```
+
+Use a fresh output folder and publish only after a successful exit. With this
+setting, a missing or unverified workspace declaration source fails the build.
+A reference to a dependency still gets its signature row. This check applies
+to side-by-side declaration cards from SubVerso. The separate generator for
+sites from compiled-code data supplies its own excerpts. Kernel replay checks
+the compiled declarations separately.
 
 ### Page layout
 
