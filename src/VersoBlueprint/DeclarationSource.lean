@@ -56,13 +56,25 @@ deriving Inhabited
 /-- Source state for the current generator. -/
 initialize stateRef : IO.Ref State ← IO.mkRef {}
 
+/-- Publication jobs that require a receipt also require strict source checks. -/
+def evidenceBuildVar : String := "VERSO_BLUEPRINT_EVIDENCE_BUILD"
+
+/-- Whether strict checks apply, with conflicting publication options rejected. -/
+def publicationMode : IO Bool := do
+  let evidence := (← IO.getEnv evidenceBuildVar).isSome
+  match ← IO.getEnv "VERSO_BLUEPRINT_PUBLICATION" with
+  | none => return evidence
+  | some "1" => return true
+  | some "0" =>
+    if evidence then
+      throw <| IO.userError s!"VERSO_BLUEPRINT_PUBLICATION=0 conflicts with {evidenceBuildVar}"
+    return false
+  | _ => throw <| IO.userError "VERSO_BLUEPRINT_PUBLICATION must be 0 or 1"
+
 /-- Start a generator request with the source records captured during elaboration. -/
 def beginBuild (records : Array Stats.BuiltSource) (decls : Array Data.ExternalRef := #[]) :
     IO Unit := do
-  let publication ← match ← IO.getEnv "VERSO_BLUEPRINT_PUBLICATION" with
-    | none | some "0" => pure false
-    | some "1" => pure true
-    | _ => throw <| IO.userError "VERSO_BLUEPRINT_PUBLICATION must be 0 or 1"
+  let publication ← publicationMode
   let mut declarations := {}
   for d in decls do
     let .inWorkspace m _ := d.provenance | continue

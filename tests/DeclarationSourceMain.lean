@@ -84,3 +84,9 @@ def main (args : List String) : IO Unit := do
   IO.FS.writeFile (root / "Fixture.lean") (← IO.FS.readFile (root / "42.source"))
   prepare root #[`Fixture] (fun _ => pure ())
   reject decl "recorded"
+  beginBuild #[] #[decl]
+  prepare root #[`Fixture] (fun _ => pure ())
+  reject decl "no source record"
+  let dependency := { decl with provenance := .outWorkspace `Fixture }
+  let (source?, why?) ← lookup dependency
+  unless source?.isNone && why?.isNone do throw <| IO.userError "expected a dependency signature"

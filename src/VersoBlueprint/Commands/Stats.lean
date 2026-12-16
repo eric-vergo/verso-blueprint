@@ -727,7 +727,7 @@ def headlineStanding (replay? : Option Replay.Result) (_headline : Headline)
   Replay.provedStanding replay? #[t.name]
 
 /-- The caller's fresh build identifier for a publication with replay evidence. -/
-def evidenceBuildVar : String := "VERSO_BLUEPRINT_EVIDENCE_BUILD"
+def evidenceBuildVar : String := DeclarationSource.evidenceBuildVar
 
 /-- A stable anchor for one comparison on the stats page or on its challenge page. -/
 def comparisonAnchor (summary : Bool) (h : Headline) (t : HeadlineTheorem) : String :=

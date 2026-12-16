@@ -1851,6 +1851,14 @@ private def publication (root packageDir : System.FilePath) : IO Unit := do
   let view : StatsPageView := {
     stats, challengeHrefs := #[(h.name, "Comparator/Example/#Example")]
     evidenceBuild := some build }
+  -- Two requests can have the same statement and different hover metadata.
+  registerChallengeCode h.challengeModule (.text "old")
+  discard <| challengePages stats root
+  unless (← challengeCodeRef.get).isEmpty do throw <| IO.userError "stale challenge highlights"
+  registerChallengeCode h.challengeModule (.text "fresh")
+  unless (← challengeCodeRef.get).size == 1 do throw <| IO.userError "missing new highlights"
+  discard <| challengePages {} root
+  unless (← challengeCodeRef.get).isEmpty do throw <| IO.userError "empty request kept highlights"
   let dir := root / "Comparator" / h.name
   IO.FS.createDirAll dir
   IO.FS.createDirAll (root / statsPageFolder)

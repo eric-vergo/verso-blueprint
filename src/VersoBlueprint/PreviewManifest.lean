@@ -3177,6 +3177,7 @@ def blueprintMain (text : Part Manual)
     (kernelReplay : Bool := false) : IO UInt32 := do
   if let flag :: rest := options then
     if flag == Informal.Stats.replayWorkerFlag then return ← Informal.Stats.replayWorkerMain rest
+  Commands.challengeCodeRef.set #[]
   let options ← takeReplayWorker options
   let (text, model) ← Informal.Resident.apply text model
   Informal.DeclarationSource.beginBuild model.stats.builtSources
@@ -3217,6 +3218,7 @@ def blueprintMainWithPreviewData
     IO UInt32 := do
   if let flag :: rest := options then
     if flag == Informal.Stats.replayWorkerFlag then return ← Informal.Stats.replayWorkerMain rest
+  Commands.challengeCodeRef.set #[]
   let options ← takeReplayWorker options
   let (text, model) ← Informal.Resident.apply text model
   Informal.DeclarationSource.beginBuild model.stats.builtSources

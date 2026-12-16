@@ -151,6 +151,7 @@ The challenge module's code, when it is the file's text, is recorded for the hea
 def challengePages (stats : ProjectStats) (root : System.FilePath)
     (codeOf : Name → String → Option SubVerso.Highlighting.Highlighted := fun _ _ => none) :
     IO (Array ChallengePageData) := do
+  challengeCodeRef.set #[]
   let ciRun ← ciRunHref?
   stats.challenges.mapM fun h => do
     let folder := ComparatorLayout.folderOf h.name
