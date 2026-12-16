@@ -381,6 +381,26 @@ def hasHandlerAttr (tag : String) : Bool :=
     pure (d.height.raw + d.depth.raw > i.height.raw + i.depth.raw)
 
 set_option verso.blueprint.math.lint false in
+#docs (Genre.Manual) displayOnlyDoc "Display Math" :=
+:::::::
+$$`x + y`
+:::::::
+
+-- A display in chapter prose must register keyboard scrolling and focus styles even
+-- when the document has no blueprint block to supply those assets.
+/-- info: true -/
+#guard_msgs in
+#eval
+  show IO Bool from do
+    let (html, st) ← renderManualDocHtmlStringAndState manualImpls displayOnlyDoc
+    pure (
+      hasSubstr html "class=\"bp_math display bp_math_static\"" &&
+      hasSubstr html "data-bp-display-stop=\"1\"" &&
+      hasExtraCss st ":is(.bp_math.display, .katex-display):focus-visible" &&
+      hasExtraJs st "updateScrollStop"
+    )
+
+set_option verso.blueprint.math.lint false in
 #docs (Genre.Manual) staticMathDoc "Static Math Doc" :=
 :::::::
 :::definition "static_math_def"
