@@ -3147,7 +3147,18 @@ def comparatorPagesOf (model : RenderModel) (highlight : Bool := true)
     let modules := model.stats.challenges.flatMap fun h => #[h.challengeModule, h.solutionModule]
     Informal.DeclarationSource.prepare (← IO.currentDir) modules
       (logWarning := fun msg => IO.eprintln s!"warning: {msg}")
-  Informal.Commands.challengePages model.stats root codeOf
+  let pages ← Informal.Commands.challengePages model.stats root codeOf
+  let libraries := model.stats.layout.libraryDirs.toList.map fun dir : String => root / dir
+  let path := (root / ".lake/build/lib/lean") :: libraries
+  let path ← if root?.isSome then pure path else pure (path ++ (← searchPathRef.get))
+  for page in pages do
+    let some h := model.stats.challenges.find? (·.name == page.name) | continue
+    if h.unavailable.isSome || h.config.isNone then continue
+    for (mod, file) in [(page.challengeModule, page.challenge), (page.solutionModule, page.solution)] do
+      if file.missing.isSome then throw <| IO.userError s!"Missing comparison source for {mod}"
+      let .same ← Stats.comparisonSourceStatus root path mod file.path file.text
+        | throw <| IO.userError s!"Cannot display a judgment for a different source of {mod}"
+  return pages
 
 private def validateWrittenSources (model : RenderModel) : IO Unit := do
   let root ← Stats.projectRoot model.stats.layout.projectRoot

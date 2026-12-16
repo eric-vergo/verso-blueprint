@@ -30,7 +30,7 @@ again in Lean's kernel while the site is generated, with everything they depend 
 (`Informal.Replay`; `--no-kernel-replay` leaves that out, and no page then says "proved"); the
 comparison is then made in the environment the replay exports from. The site is written as a
 generator writes
-it (`<output>/html-multi`, default `_out/site`), with the left navigation bar and side-by-side
+it (`<output>/html-multi`, default `_out`), with the left navigation bar and side-by-side
 node cards.
 -/
 

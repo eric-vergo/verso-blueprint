@@ -86,7 +86,11 @@ rendered judgment fails a requested receipt. Ordinary builds need no identifier.
 * `inputs` gives the SHA-256 of each named challenge, solution and configuration
   file. The generator checks the parsed configuration against the replay
   request, binds the file bytes to the displayed sections and rechecks the
-  inputs before publishing. The verifier compares the digests to the files in
+  inputs before publishing. The build records for both modules must identify
+  the displayed files under `Comparator/<name>/`. An identical file in a
+  different source root or an old absolute path after a move cannot establish
+  that identity. Rebuild both modules at their current paths.
+  The verifier compares the digests to the files in
   `--project`.
 * `comparisons` contains the named tuples, statement correspondence, proof
   conditions, permitted and actual axioms, verdict and site-relative links.

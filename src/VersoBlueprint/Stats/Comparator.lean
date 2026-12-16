@@ -139,6 +139,16 @@ def ambiguousModule? (path : System.SearchPath) (module : Name) : IO (Option Str
   if files.size ≤ 1 then return none
   return some s!"{module}: {", ".intercalate (files.toList.map (·.toString))}"
 
+/-- Compare the displayed file with the actual compiled module and its one source record.
+The public Comparator layout always displays the file at the project root. -/
+def comparisonSourceStatus (root : System.FilePath) (path : System.SearchPath) (module : Name)
+    (file text : String) : IO Provenance := do
+  unless file == modulePath module "lean" do
+    return .unknown s!"The displayed source for {module} is outside the Comparator layout"
+  let #[olean] ← compiledFilesOf path module
+    | return .unknown s!"Missing or ambiguous compiled module {module}"
+  comparisonProvenance root olean file text
+
 /-! ## Source text -/
 
 /-- Whether `c` can be part of an identifier or keyword (any character outside ASCII that is not
@@ -484,6 +494,12 @@ def Headline.compute (config : ChallengeConfig) (root : System.FilePath)
   let env ← getEnv
   let challengeFile ← moduleSource? root layout.sourceDirs config.challengeModule
   let solutionFile ← moduleSource? root layout.sourceDirs config.solutionModule
+  -- A configured comparison always shows the two files next to comparator.json, even
+  -- when the project has other source roots containing modules of the same names.
+  let challengeFile := if config.configFile.isSome then some (modulePath config.challengeModule "lean")
+    else challengeFile
+  let solutionFile := if config.configFile.isSome then some (modulePath config.solutionModule "lean")
+    else solutionFile
   let base : Headline := {
     name := config.name
     challengeModule := config.challengeModule, solutionModule := config.solutionModule
@@ -511,7 +527,10 @@ def Headline.compute (config : ChallengeConfig) (root : System.FilePath)
       return unavailable .challengeOutOfDate (some file)
     -- the statements shown are cut from this text, the verdict is about the compiled module:
     -- the text must be the one it was compiled from
-    match ← provenanceOf olean file text (what := "the compiled challenge") with
+    let provenance ← if config.configFile.isSome then
+        comparisonSourceStatus root path config.challengeModule file text
+      else provenanceOf olean file text (what := "the compiled challenge")
+    match provenance with
     | .same => pure ()
     | .differs => return unavailable .challengeOutOfDate (some file)
     | .unknown why => return unavailable .challengeProvenanceUnknown (some why)
@@ -524,6 +543,14 @@ def Headline.compute (config : ChallengeConfig) (root : System.FilePath)
   let some scope := importClosure env config.solutionModule
     | return { unavailable .solutionNotImported (some config.solutionModule.toString) theorems
                with unjudged }
+  if config.configFile.isSome then
+    let some file := solutionFile | return unavailable .solutionProvenanceUnknown none theorems
+    let text ← ComparatorLayout.readLimited (root / file) ComparatorLayout.leanFileLimit
+    let .ok text := text | return unavailable .solutionProvenanceUnknown (some file) theorems
+    match ← comparisonSourceStatus root path config.solutionModule file text with
+    | .same => pure ()
+    | .differs => return unavailable .solutionOutOfDate (some file) theorems
+    | .unknown why => return unavailable .solutionProvenanceUnknown (some why) theorems
   -- the verdict is about the compiled modules: every project module the challenge and the
   -- solution are built on must be the text that was compiled
   let finder := ModuleFinder.ofLayout root layout.sourceDirs path
@@ -802,7 +829,8 @@ deriving BEq, ToJson
 
 /-- Snapshot the files in the layout and check that the configuration in the replay
 request came from this configuration text. -/
-def comparisonInputs (root : System.FilePath) (configs : Array ChallengeConfig) :
+def comparisonInputs (root : System.FilePath) (configs : Array ChallengeConfig)
+    (path? : Option System.SearchPath := none) :
     IO (Array ComparisonInput) := do
   configs.mapM fun c => do
     unless ComparatorLayout.isChallengeName c.name do
@@ -820,6 +848,10 @@ def comparisonInputs (root : System.FilePath) (configs : Array ChallengeConfig) 
       throw <| IO.userError s!"Configuration changed for {c.name}"
     let challenge ← read ComparatorLayout.challengeFileName ComparatorLayout.leanFileLimit
     let solution ← read ComparatorLayout.solutionFileName ComparatorLayout.leanFileLimit
+    if let some path := path? then
+      for (mod, text) in [(c.challengeModule, challenge), (c.solutionModule, solution)] do
+        let .same ← comparisonSourceStatus root path mod (modulePath mod "lean") text
+          | throw <| IO.userError s!"Cannot verify the displayed source for {mod}"
     return {
       name := c.name, challenge := Sha256.hexOfString challenge
       solution := Sha256.hexOfString solution, config := Sha256.hexOfString config }
@@ -832,7 +864,7 @@ private def recheckComparison (root : System.FilePath) (layout : WorkspaceLayout
   for c in configs do
     if let some (_, why) ← sourcesUnavailable? finder c.challengeModule c.solutionModule then
       throw <| IO.userError s!"Cannot publish {c.name}: {why}"
-  unless (← comparisonInputs root configs) == inputs do
+  unless (← comparisonInputs root configs (some path)) == inputs do
     throw <| IO.userError "Comparator files changed during replay or rendering"
 
 /-- A successful replay before any reproducible rendering projection. The key identifies

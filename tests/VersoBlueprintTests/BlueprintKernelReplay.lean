@@ -1979,4 +1979,63 @@ private def publication (root packageDir : System.FilePath) : IO Unit := do
     return !(← check sources)
   finally IO.FS.removeDirAll root
 
+-- A second source root can hold exactly the same text. Only one file was compiled.
+/-- info: true -/
+#guard_msgs in
+#eval show IO Bool from do
+  let root ← IO.FS.createTempDir
+  try
+    let dir := "Comparator/Example"
+    let lib := root / ".lake/build/lib/lean"
+    for path in #[root / dir, root / "src" / dir, lib / dir] do IO.FS.createDirAll path
+    let file := dir ++ "/Solution.lean"
+    let other := "src/" ++ file
+    let olean := lib / dir / "Solution.olean"
+    let trace := olean.withExtension "trace"
+    let text := "theorem exampleResult : True := by trivial\n"
+    let compiled := "compiled".toUTF8
+    IO.FS.writeFile (root / file) text
+    IO.FS.writeFile (root / other) text
+    IO.FS.writeBinFile olean compiled
+    let record (paths : Array String) := do
+      let inputs := paths.map fun path => (path, lakeTextHash text)
+      let json := Json.mkObj [
+        ("inputs", toJson inputs),
+        ("outputs", Json.mkObj [("o", toJson (lakeBytesHash compiled ++ ".olean"))])]
+      IO.FS.writeFile trace json.compress
+    let check := fun (displayed : String) => do
+      let result ← comparisonSourceStatus root [lib] `Comparator.Example.Solution file displayed
+      return result == .same
+    if ← check text then return false
+    record #[file]
+    unless ← check text do return false
+    record #[(root / file).toString]
+    unless ← check text do return false
+    record #[other]
+    let finder := ModuleFinder.ofLayout root #[".", "src"] [lib]
+    unless (← finder.source? `Comparator.Example.Solution) == some other &&
+        (← closureCauses finder `Comparator.Example.Solution).isEmpty do return false
+    if ← check text then return false
+    let edited := "theorem exampleResult : True := by sorry\n"
+    IO.FS.writeFile (root / file) edited
+    if ← check edited then return false
+    record #[file]
+    if ← check edited then return false
+    IO.FS.writeFile (root / file) text
+    for paths in #[#[], #[file, other], #[(root / "old" / file).toString],
+        #[(root / other).toString], #["src/../" ++ file]] do
+      record paths
+      if ← check text then return false
+    IO.FS.writeFile trace "{}"
+    if ← check text then return false
+    record #[file]
+    IO.FS.writeFile olean "changed"
+    if ← check text then return false
+    IO.FS.writeBinFile olean compiled
+    IO.FS.removeFile (root / file)
+    if ← check text then return false
+    IO.FS.writeFile (root / file) text
+    return ← check text
+  finally IO.FS.removeDirAll root
+
 end Verso.VersoBlueprintTests.BlueprintKernelReplay
