@@ -1,6 +1,6 @@
 /*
  * Released under Apache 2.0 license as described in the file LICENSE.
- * Authors: Eric Vergo, Claude (Anthropic)
+ * Authors: Eric Vergo, Claude (Anthropic), GPT-6.3 Astra (OpenAI)
  */
 
 /*
@@ -352,6 +352,14 @@
     return null;
   }
 
+  function fragment(url) {
+    try {
+      return decodeURIComponent(url.hash.slice(1));
+    } catch (_err) {
+      return null;
+    }
+  }
+
   // The entries above and at the current place: the entry whose page this is, else (on a page
   // that holds several entries, as a single-page site does) the entry the address's fragment
   // names, else none.
@@ -363,10 +371,11 @@
       return url !== null && pageKey(url) === here;
     });
     if (byPage) return byPage;
-    if (!window.location.hash) return [];
+    const id = fragment(window.location);
+    if (!id) return [];
     return chainTo(entries, function (entry) {
       const url = resolve(entry.href);
-      return url !== null && url.hash === window.location.hash && pageKey(url) === here;
+      return url !== null && pageKey(url) === here && fragment(url) === id;
     }) || [];
   }
 
@@ -377,10 +386,16 @@
     });
   }
 
-  function buildTree(outline) {
+  function markCurrent(row, link, className, current) {
+    row.classList.toggle(className, current);
+    if (current) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+
+  function buildTree(outline, home, toc) {
     const saved = readStored(treeStateKey);
-    const chain = currentChain(outline.entries);
-    const current = chain.length > 0 ? chain[chain.length - 1] : null;
+    const rows = new Map();
+    let current = null;
     let groupCount = 0;
     const root = element("ul", "bp_tree");
 
@@ -421,10 +436,7 @@
       // The title as Verso's table of contents has it, node by node, from this site's own data.
       appendTitle(title, entry.title, null);
       link.appendChild(title);
-      if (entry === current) {
-        row.classList.add("bp_tree_current");
-        link.setAttribute("aria-current", "page");
-      }
+      rows.set(entry, {item, row, link});
       if (children.length === 0) {
         row.appendChild(element("span", "bp_tree_toggle_space"));
         row.appendChild(link);
@@ -452,7 +464,6 @@
       const key = entry.href || "";
       let open = !!entry.part;
       if (Object.prototype.hasOwnProperty.call(saved, key)) open = saved[key] === true;
-      if (chain.indexOf(entry) >= 0) open = true;
       setOpen(item, open);
       button.addEventListener("click", function (event) {
         event.preventDefault();
@@ -477,6 +488,28 @@
         root.appendChild(rule);
       }
       root.appendChild(itemFor(entry, 0));
+    });
+
+    // A fragment change keeps the live rows, focus and unrelated disclosure choices.
+    // Revealing the active path does not overwrite the reader's stored preferences.
+    function selectCurrent() {
+      const chain = currentChain(outline.entries);
+      const next = chain.length ? rows.get(chain[chain.length - 1]) : null;
+      const homeLink = home.querySelector("a");
+      markCurrent(home, homeLink, "bp_sidebar_current",
+        !next && pageKey(homeLink) === pageKey(window.location));
+      if (current === next) return;
+      if (current) markCurrent(current.row, current.link, "bp_tree_current", false);
+      current = next;
+      if (current) {
+        chain.forEach(entry => setOpen(rows.get(entry).item, true));
+        markCurrent(current.row, current.link, "bp_tree_current", true);
+      }
+    }
+    selectCurrent();
+    window.addEventListener("hashchange", function () {
+      selectCurrent();
+      revealCurrent(toc);
     });
 
     // Keys on a row's link: Right opens the row (or moves into it), Left closes it (or moves to
@@ -573,7 +606,7 @@
     const row = element("tr", "bp_sidebar_tree_row");
     const cell = element("td");
     cell.colSpan = 2;
-    cell.appendChild(buildTree(outline));
+    cell.appendChild(buildTree(outline, home, toc));
     row.appendChild(cell);
     body.insertBefore(row, home.nextSibling);
     body.insertBefore(ruleRow(), row);
@@ -651,10 +684,6 @@
     cell.colSpan = 2;
     const link = element("a", "", config.homeLabel || "Blueprint Home");
     link.href = homeLink ? homeLink.getAttribute("href") || "./" : "./";
-    if (pageKey(link) === pageKey(window.location)) {
-      home.classList.add("bp_sidebar_current");
-      link.setAttribute("aria-current", "page");
-    }
     cell.appendChild(link);
     home.appendChild(cell);
     body.insertBefore(home, body.firstChild);
@@ -681,6 +710,7 @@
       if (outline) {
         installTree(toc, body, home, outline);
       } else {
+        markCurrent(home, link, "bp_sidebar_current", pageKey(link) === pageKey(window.location));
         const firstUnnumbered = body.querySelector("tr.unnumbered:not(.bp_sidebar_link)");
         if (firstUnnumbered) body.insertBefore(ruleRow(), firstUnnumbered);
         nestSections(toc, body);

@@ -113,6 +113,7 @@
     "tests/browser/test_graph_drawing_runtime.py",
     "tests/browser/test_graph_node_names.py",
     "tests/browser/test_kernel_replay_colours.py",
+    "tests/browser/test_fragment_navigation.py",
     "tests/browser/test_motion_switch.py",
     "tests/browser/test_project_stats_runtime.py",
     "tests/browser/test_side_by_side_runtime.py",
