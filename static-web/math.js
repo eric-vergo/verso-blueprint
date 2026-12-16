@@ -59,6 +59,11 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function updateScrollStop(box) {
+    // Adopt the renderer's no-script stop once, unless the author changed it.
+    if (box.hasAttribute("data-bp-display-stop")) {
+      box.removeAttribute("data-bp-display-stop");
+      if (box.getAttribute("tabindex") === "0") scrollStops.add(box);
+    }
     const managed = scrollStops.has(box);
     if (box.hasAttribute("tabindex") && !managed) return;
     if (box.clientWidth && box.scrollWidth > box.clientWidth) {

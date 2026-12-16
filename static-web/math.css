@@ -3,9 +3,9 @@
  * Authors: Eric Vergo, GPT-6.3 Astra (OpenAI)
  */
 
-/* Keep a rendered equation's overflow local in either reading style.
+/* Keep an equation's overflow local in either reading style.
    Static displays already provide their own scroll container. */
-code.bp_math.display:has(> .katex-display),
+code.bp_math.display,
 .katex-display:not(.bp_math.display *) {
   display: block;
   overflow-x: auto;

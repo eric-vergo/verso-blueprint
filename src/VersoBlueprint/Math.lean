@@ -53,6 +53,12 @@ private def mathClasses (mode : MathMode) : String :=
     | .inline => "inline"
     | .display => "display"
 
+-- Without scripts, every display can receive keyboard focus. The page script removes
+-- generated stops from displays that fit and leaves authored stops alone.
+private def displayStop : MathMode → Array (String × String)
+  | .inline => #[]
+  | .display => #[("tabindex", "0"), ("data-bp-display-stop", "1")]
+
 private def displayMathEnvironments : List String := [
   "align",
   "align*",
@@ -149,14 +155,15 @@ inline_extension Inline.bpMath (data : BpMathData) where
         let svg? ← Informal.StaticMath.render? (mode matches .display) source texPrelude
           s!"bpm{id}-"
         if let some svg := svg? then
-          return .element "span" #[("class", mathClasses mode ++ " bp_math_static"),
-            ("data-bp-math-rendered", "1")] (.raw svg)
+          let attrs := #[("class", mathClasses mode ++ " bp_math_static"),
+            ("data-bp-math-rendered", "1")]
+          return .element "span" (attrs ++ displayStop mode) (.raw svg)
       let attrs :=
         if texPrelude.isEmpty then
           #[("class", mathClasses mode)]
         else
           #[("class", mathClasses mode), ("data-bp-tex-prelude-id", "default")]
-      pure <| .element "code" attrs (.text source)
+      pure <| .element "code" (attrs ++ displayStop mode) (.text source)
 
 /-- Build the serialized inline node shared by both the plain and linted elaboration paths. -/
 private def mkBpMathInlineTermCore [Monad m] [MonadQuotation m]

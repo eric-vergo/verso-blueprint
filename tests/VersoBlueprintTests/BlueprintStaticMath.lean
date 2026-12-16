@@ -403,6 +403,8 @@ set_option verso.blueprint.math.static false in
 :::::::
 :::definition "browser_math_def"
 The norm $`\|x\|^2`.
+
+$$`x + y`
 :::
 :::::::
 
@@ -419,6 +421,8 @@ The norm $`\|x\|^2`.
       hasSubstr html "class=\"bp_math inline bp_math_static\" data-bp-math-rendered=\"1\"" &&
       hasSubstr html "class=\"bp_math display bp_math_static\"" &&
       hasSubstr html "<code class=\"bp_math inline\">\\frac{1}{</code>" &&
+      countSubstr html "data-bp-display-stop" == 1 &&
+      hasSubstr html "data-bp-math-rendered=\"1\" tabindex=\"0\" data-bp-display-stop=\"1\"" &&
       hasExtraCss st "bp_math_static" &&
       hasExtraJs st "katex.render"
     )
@@ -446,6 +450,8 @@ The norm $`\|x\|^2`.
     pure (
       !hasSubstr html "bp_math_static" && !hasSubstr html "<svg" &&
       hasSubstr html "<code class=\"bp_math inline\">" &&
+      hasSubstr html "<code class=\"bp_math display\" tabindex=\"0\" data-bp-display-stop=\"1\"" &&
+      hasExtraCss st "code.bp_math.display" && hasExtraJs st "updateScrollStop" &&
       hasExtraJs st "katex.render"
     )
 
