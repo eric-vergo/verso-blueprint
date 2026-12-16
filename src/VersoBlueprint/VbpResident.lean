@@ -370,13 +370,15 @@ private def scanConfig (ws : Lake.Workspace) : IO (Array (FilePath × Option UIn
 open Informal.Stats Informal.Stats.ComparatorLayout in
 /-- Watch the named challenge folders without repeating the full project layout check on
 each request. The module scan handles the Lean files and their transitive imports. -/
-private def comparisonConfigs (root : FilePath) : IO (Option (Array (String × UInt64))) := do
+private def comparisonConfigs (ws : Lake.Workspace) : IO (Option (Array (String × UInt64))) := do
+  let root := ws.root.dir
   if (← entryAt (root / comparatorConfigFile)) != .missing then return none
   let dir := root / folder
   match ← entryAt dir with
   | .missing => return some #[]
   | .dir => pure ()
   | _ => return none
+  unless ← hasComparatorFolder root do return none
   let names := (← namesIn dir).filter (!·.startsWith ".")
   if names.size > challengeLimit then return none
   let mut configs := #[]
@@ -384,10 +386,12 @@ private def comparisonConfigs (root : FilePath) : IO (Option (Array (String × U
     let path := dir / name
     unless isChallengeName name && (← entryAt path) == .dir do return none
     let files := (← namesIn path).filter (!·.startsWith ".")
-    unless files.size == 3 do return none
-    for file in [challengeFileName, solutionFileName] do
+    unless files.size == challengeFiles.length && challengeFiles.all files.contains do return none
+    for (mod, file) in [(challengeModuleOf name, challengeFileName),
+        (solutionModuleOf name, solutionFileName)] do
       let .file size ← entryAt (path / file) | return none
       if size > leanFileLimit then return none
+      if (← VersoBlueprint.Vbp.comparisonSourceProblem? ws mod (path / file)).isSome then return none
     let .ok text ← readLimited (path / comparatorConfigFile) configLimit | return none
     configs := configs.push (name, hash text)
   return some configs
@@ -402,10 +406,11 @@ private def closureOf (modules : Array SourceModule) (roots : Array Name) : Arra
 
 open Informal.Stats.ComparatorLayout in
 /-- Include the challenge modules even though the generator imports only their solutions. -/
-def scan (ws : Lake.Workspace) (generatorFile : FilePath) (imports : Array Name) : IO Sources := do
+private def scanInputs (ws : Lake.Workspace) (generatorFile : FilePath) (imports : Array Name)
+    (strays : Bool) : IO Sources := do
   let some generatorHash ← fileHash? generatorFile
     | throw <| IO.userError s!"cannot read {generatorFile}"
-  let comparisons ← comparisonConfigs ws.root.dir
+  let comparisons ← if strays then pure none else comparisonConfigs ws
   let roots := (comparisons.getD #[]).flatMap fun (name, _) =>
     #[challengeModuleOf name, solutionModuleOf name]
   let all ← scanModules ws (imports ++ roots)
@@ -417,12 +422,18 @@ def scan (ws : Lake.Workspace) (generatorFile : FilePath) (imports : Array Name)
   let checked := (closureOf all roots).map fun m => (m.name, m.hash)
   return { generatorHash := hash (generatorHash, comparisons, checked), modules, config }
 
+/-- Check for misplaced configurations on each warm build, including projects with no
+challenges. A full load already does this walk in `checkLayout`. -/
+def scan (ws : Lake.Workspace) (generatorFile : FilePath) (imports : Array Name) : IO Sources := do
+  let strays ← Informal.Stats.ComparatorLayout.strayConfigs ws.root.dir
+  scanInputs ws generatorFile imports (!strays.isEmpty)
+
 /-- Lake builds the generator's imports and the Comparator challenges (after their layout was
 checked, `VersoBlueprint.Vbp.checkLayout`); load the imports and the generator. -/
 def load (s : Session) : IO Session := do
   -- An edit during a Lake build must still count as a change on the next request.
   let generatorImports ← headerImports s.generatorFile
-  let sources ← scan s.ws s.generatorFile generatorImports
+  let sources ← scanInputs s.ws s.generatorFile generatorImports false
   let report ← VersoBlueprint.Vbp.checkLayout (← IO.currentDir) (some s.ws)
   unless report.violations.isEmpty do throw (IO.userError report.errorText)
   VersoBlueprint.Vbp.buildComparatorChallenges s.ws report.challenges

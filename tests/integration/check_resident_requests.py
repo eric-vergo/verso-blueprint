@@ -138,7 +138,9 @@ def check_sources(project: Path) -> None:
     (project / "lean-toolchain").write_bytes((ROOT / "lean-toolchain").read_bytes())
     (project / "lakefile.toml").write_text(
         'name = "Trial"\n[[lean_lib]]\nname = "Chapter"\n'
-        '[[lean_lib]]\nname = "Comparator"\nglobs = ["Comparator.+"]\n')
+        '[[lean_lib]]\nname = "Alternate"\nroots = ["Comparator"]\n'
+        'globs = ["Comparator.+"]\nsrcDir = "Alt"\n'
+        '[[lean_lib]]\nname = "Comparator"\nglobs = ["Comparator.+"]\nsrcDir = "./"\n')
     (project / "Main.lean").write_text(
         'import Chapter\nimport Comparator.Proof.Solution\n'
         'def blueprintMain (_ : List String) : IO UInt32 := do\n'
@@ -166,7 +168,8 @@ def check_sources(project: Path) -> None:
         [VBP, "build", "--resident", "--no-kernel-replay"], cwd=project, text=True,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     ) as proc:
-        def request(mode: str, season: str | None = "spring", *, initial: bool = False) -> None:
+        def request(mode: str, season: str | None = "spring", *, initial: bool = False,
+                    diagnostic: str = "") -> None:
             if not initial:
                 proc.stdin.write("build\n")
                 proc.stdin.flush()
@@ -176,7 +179,7 @@ def check_sources(project: Path) -> None:
                 output += line
                 if line.startswith("vbp resident: done "):
                     if line.startswith(f"vbp resident: done exit={code} mode={mode} "):
-                        if season is None and "season=" not in output:
+                        if season is None and "season=" not in output and diagnostic in output:
                             return
                         if season is not None and f"season={season}\n" in output:
                             return
@@ -190,6 +193,34 @@ def check_sources(project: Path) -> None:
             before = compiled.read_bytes()
             (project / "notes.txt").write_text("unrelated")
             request("unchanged")
+            # The nested project is excluded only while its own lakefile exists.
+            nested = project / "Other"
+            nested.mkdir()
+            marker = nested / "lakefile.toml"
+            marker.write_text('name = "Other"\n')
+            stray = nested / "comparator.json"
+            stray.write_text("{}")
+            request("unchanged")
+            marker.unlink()
+            request("full", None, diagnostic="Other/comparator.json")
+            stray.unlink()
+            request("full")
+            for name in ("Challenge.lean", "Solution.lean", "comparator.json"):
+                source = proof / name
+                renamed = source.rename(proof / name.upper())
+                request("full", None, diagnostic=name.upper())
+                renamed.rename(source)
+                request("full")
+            # A second library with the same module and bytes is still a different source.
+            alternate = project / "Alt/Comparator/Proof"
+            alternate.mkdir(parents=True)
+            for name in ("Challenge.lean", "Solution.lean"):
+                duplicate = alternate / name
+                duplicate.write_bytes((proof / name).read_bytes())
+                diagnostic = f"ambiguous Lake module Comparator.Proof.{duplicate.stem}"
+                request("full", None, diagnostic=diagnostic)
+                duplicate.unlink()
+                request("full")
             challenge.write_text("theorem Proof.result : True ∧ True := by sorry\n")
             request("full")
             if compiled.read_bytes() == before:
@@ -219,6 +250,20 @@ def check_sources(project: Path) -> None:
                 raise AssertionError("Resident session failed to quit")
         finally:
             timeout.cancel()
+
+    # The selected library itself must point at the files checked by the layout.
+    for name in ("Challenge.lean", "Solution.lean"):
+        (alternate / name).write_bytes((proof / name).read_bytes())
+    config = project / "lakefile.toml"
+    config.write_text(config.read_text().replace('srcDir = "./"', 'srcDir = "Alt"'))
+    result = subprocess.run(
+        [VBP, "build", "--resident", "--no-kernel-replay"], input="quit\n", cwd=project,
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, check=True,
+    )
+    for marker in ("Lake resolves Comparator.Proof.Challenge", "Lake resolves Comparator.Proof.Solution",
+                   "vbp resident: done exit=1 mode=full"):
+        if marker not in result.stdout:
+            raise AssertionError(f"Expected {marker}\n{result.stdout}")
 
 
 def main() -> None:

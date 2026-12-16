@@ -1,6 +1,6 @@
 /-
 Released under Apache 2.0 license as described in the file LICENSE.
-Authors: Eric Vergo, Claude (Anthropic)
+Authors: Eric Vergo, Claude (Anthropic), GPT-6.3 Astra (OpenAI)
 -/
 
 import Lean.Data.Json
@@ -64,6 +64,9 @@ def challengeFileName : String := "Challenge.lean"
 
 /-- The solution's file name in its folder. -/
 def solutionFileName : String := "Solution.lean"
+
+/-- The exact filenames in a challenge folder, even on case-insensitive file systems. -/
+def challengeFiles : List String := [challengeFileName, solutionFileName, comparatorConfigFile]
 
 /-- The most bytes of a challenge's or a solution's file. -/
 def leanFileLimit : Nat := 1024 * 1024
@@ -349,6 +352,11 @@ def entryAt (path : System.FilePath) : IO Entry := do
     | .symlink => .link
     | _ => .other
 
+/-- Match the spelling of the root directory on case-insensitive file systems. -/
+def hasComparatorFolder (root : System.FilePath) : IO Bool := do
+  try return (← root.readDir).any (·.fileName == folder)
+  catch _ => return false
+
 /-- The names in a folder, sorted. -/
 def namesIn (dir : System.FilePath) : IO (Array String) := do
   let entries ← (try dir.readDir catch _ => pure #[])
@@ -537,10 +545,11 @@ partial def strayConfigs (root : System.FilePath) : IO (Array String) := do
       let relPath := if rel.isEmpty then name else s!"{rel}/{name}"
       match ← entryAt path with
       | .dir =>
+        if skippedFolder name || (rel.isEmpty && name == folder) then continue
         -- a folder with a lakefile of its own is another project, with a layout of its own
         let otherProject := (← entryAt (path / "lakefile.toml")) != .missing ||
           (← entryAt (path / "lakefile.lean")) != .missing
-        if !(skippedFolder name) && !(rel.isEmpty && name == folder) && !otherProject then
+        unless otherProject do
           todo := todo.push (path, relPath)
       | .file _ =>
         if name == comparatorConfigFile && !rel.isEmpty then out := out.push relPath
@@ -596,7 +605,7 @@ def checkChallenge (root : System.FilePath) (name : String) :
   let dir := root / folder / name
   let rel := folderOf name
   let mut out : Array Violation := #[]
-  let wanted := [challengeFileName, solutionFileName, comparatorConfigFile]
+  let wanted := challengeFiles
   for entry in ← namesIn dir do
     if entry.startsWith "." then continue
     unless wanted.contains entry do
@@ -641,6 +650,9 @@ def check (root : System.FilePath) : IO Report := do
   match dirEntry with
   | .missing => pure ()
   | .dir =>
+    unless ← hasComparatorFolder root do
+      out := out.push { file := folder, rule := .folderKind
+                        message := s!"the challenge folder must be named {folder} with this exact case" }
     let mut names := #[]
     for entry in ← namesIn comparatorDir do
       if entry.startsWith "." then continue

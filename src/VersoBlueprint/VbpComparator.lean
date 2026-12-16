@@ -1,6 +1,6 @@
 /-
 Released under Apache 2.0 license as described in the file LICENSE.
-Authors: Eric Vergo, Claude (Anthropic)
+Authors: Eric Vergo, Claude (Anthropic), GPT-6.3 Astra (OpenAI)
 -/
 
 import Lake.Build.Module
@@ -28,6 +28,30 @@ open System
 open Informal.Stats
 open Informal.Stats.ComparatorLayout
 
+/-- Lake must build the source that the comparison page displays. Multiple libraries can
+share that file, but two different files for the same module are ambiguous. -/
+def comparisonSourceProblem? (ws : Lake.Workspace) (mod : Lean.Name) (file : FilePath) :
+    IO (Option String) := do
+  let some selected := ws.findModule? mod
+    | return some s!"the project's Lake workspace has no library that holds {mod}, so \
+        neither `lake build` nor `lake comparator` can build it; add a library for the \
+        challenges, in lakefile.toml `[[lean_lib]]` with `name = \"Comparator\"` and \
+        `globs = [\"Comparator.+\"]` (in lakefile.lean `lean_lib Comparator where globs := \
+        #[.submodules `Comparator]`)"
+  let same := fun path => do
+    try
+      return (← IO.FS.realPath path) == (← IO.FS.realPath file)
+    catch _ => return false
+  unless ← same selected.leanFile do
+    return some s!"Lake resolves {mod} to {selected.leanFile}, but the comparison requires {file}"
+  for pkg in ws.packages do
+    for lib in pkg.leanLibs do
+      let some other := lib.findModule? mod | continue
+      if other.leanFile == selected.leanFile then continue
+      if (← other.leanFile.pathExists) && !(← same other.leanFile) then
+        return some s!"ambiguous Lake module {mod}: both {file} and {other.leanFile} exist"
+  return none
+
 /-- The layout's violations of the project at `root`, with rule `K1` checked against `ws`: a
 module the workspace cannot find cannot be built by `lake comparator` either. -/
 def checkLayout (root : FilePath) (ws? : Option Lake.Workspace) : IO Report := do
@@ -37,14 +61,10 @@ def checkLayout (root : FilePath) (ws? : Option Lake.Workspace) : IO Report := d
   for config in report.challenges do
     for (mod, file) in [(config.challengeModule, challengeFileName),
         (config.solutionModule, solutionFileName)] do
-      if (ws.findModule? mod).isNone then
+      let path := root / folderOf config.name / file
+      if let some message ← comparisonSourceProblem? ws mod path then
         violations := violations.push {
-          file := s!"{folderOf config.name}/{file}", rule := .lakeModule
-          message := s!"the project's Lake workspace has no library that holds {mod}, so \
-            neither `lake build` nor `lake comparator` can build it; add a library for the \
-            challenges, in lakefile.toml `[[lean_lib]]` with `name = \"Comparator\"` and \
-            `globs = [\"Comparator.+\"]` (in lakefile.lean `lean_lib Comparator where globs := \
-            #[.submodules `Comparator]`)" }
+          file := s!"{folderOf config.name}/{file}", rule := .lakeModule, message }
   return { report with violations }
 
 /-- Build every Comparator challenge module of the workspace rooted at the working directory.
