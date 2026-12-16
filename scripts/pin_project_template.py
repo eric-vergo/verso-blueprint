@@ -57,6 +57,60 @@ REQUIRE = re.compile(
 )
 
 
+# The supported lakefiles declare all dependencies in one-line Git requirements before
+# the package command. Parse only this limited syntax. Never elaborate a lakefile here.
+DIRECT = re.compile(
+    r'require[ \t]+(?P<name>[A-Za-z_][A-Za-z0-9_]*|«[A-Za-z0-9_][A-Za-z0-9_-]*»)'
+    r'[ \t]+from[ \t]+git[ \t]+"(?P<url>https://[\w.-]+/[\w.-]+/[\w.-]+)"'
+    r'[ \t]*@[ \t]*"(?P<rev>[A-Za-z0-9_./-]+)"[ \t]*'
+)
+
+
+def requirements(text: str, project: str) -> dict[str, tuple[str, str]]:
+    """Read literal Git dependencies, rejecting unknown syntax in the dependency section."""
+    declared = {}
+    in_body = False
+    for number, line in enumerate(text.split("\n"), 1):
+        if not line.strip() or line.lstrip().startswith("--"):
+            continue
+        if in_body:
+            # Accept the target headers used here and reject late requirements.
+            # The target bodies themselves are outside this static check.
+            target = re.match(r"(?:input_dir|input_file|lean_lib|lean_exe) ", line)
+            if (target or line.startswith((" ", "@[default_target"))) and not re.search(
+                r"\brequire\b|/-|-/|\bpackage\b", line
+            ):
+                continue
+        elif line == f"package {project} where":
+            in_body = True
+            continue
+        elif not declared and line in ("import Lake", "open Lake DSL"):
+            continue
+        elif match := DIRECT.fullmatch(line):
+            name = match["name"]
+            if name in declared:
+                raise SystemExit(f"{PREFIX} duplicate {project} requirement {name}")
+            declared[name] = (match["url"], match["rev"])
+            continue
+        raise SystemExit(f"{PREFIX} unsupported {project} lakefile syntax at line {number}")
+    return declared
+
+
+def check_requirements(text: str, project: str, packages: dict[str, dict]) -> None:
+    """Compare direct Git declarations with the lock, including the resolved SHA for literal pins."""
+    declared = requirements(text, project)
+    direct = {name: entry for name, entry in packages.items() if not entry["inherited"]}
+    if declared.keys() != direct.keys():
+        changed = sorted(declared.keys() ^ direct.keys())
+        raise SystemExit(f"{PREFIX} {project} direct requirements differ: {changed}")
+    for name, (url, rev) in declared.items():
+        entry = direct[name]
+        if (url, rev) != (entry["url"], entry["inputRev"]) or (
+            COMMIT.fullmatch(rev.lower()) and rev.lower() != entry["rev"]
+        ):
+            raise SystemExit(f"{PREFIX} {project} requirement {name} differs from its locked URL or revision")
+
+
 def git_env() -> dict[str, str]:
     """Read local Git objects without lazy downloads, replacement refs or inherited Git overrides."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -73,11 +127,10 @@ def git(*args: str, root: Path = PACKAGE_ROOT) -> subprocess.CompletedProcess[st
 def pinned_commit(template: Path = TEMPLATE_ROOT) -> str:
     """The commit the template's lakefile pins this package at."""
     text = (template / "lakefile.lean").read_text(encoding="utf-8")
-    matches = list(REQUIRE.finditer(text))
-    references = re.findall(r"^\s*require\s+VersoBlueprint\b", text, re.MULTILINE)
-    if len(matches) != 1 or len(references) != 1 or not COMMIT.fullmatch(matches[0]["rev"]):
-        raise SystemExit(f"{PREFIX} the template's lakefile does not pin VersoBlueprint at a commit")
-    return matches[0]["rev"]
+    declared = requirements(text, "ProjectTemplate")
+    if set(declared) != {"VersoBlueprint"} or not COMMIT.fullmatch(declared["VersoBlueprint"][1]):
+        raise SystemExit(f"{PREFIX} the template must require only VersoBlueprint at a commit")
+    return declared["VersoBlueprint"][1]
 
 
 def check_pin(pin: str, head: str = "HEAD", root: Path = PACKAGE_ROOT) -> list[str]:
@@ -143,18 +196,21 @@ def entries(text: str, project: str) -> dict[str, dict]:
 
 def expected_entries(commit: str, template: Path, root: Path) -> dict[str, dict]:
     """Derive the template lock from the exact generator commit and the direct requirement."""
-    old = pinned_commit(template)
-    match = REQUIRE.search((template / "lakefile.lean").read_text(encoding="utf-8"))
+    pinned_commit(template)
+    source = (template / "lakefile.lean").read_text(encoding="utf-8")
     manifest = entries((template / "lake-manifest.json").read_text(encoding="utf-8"), "ProjectTemplate")
-    blueprint = manifest.get("VersoBlueprint", {})
-    if (not COMMIT.fullmatch(commit) or match is None or blueprint.get("url") != match["url"]
-            or blueprint.get("rev") != old or blueprint.get("inputRev") != old
-            or blueprint.get("configFile") != "lakefile.lean" or blueprint.get("inherited") is not False):
+    check_requirements(source, "ProjectTemplate", manifest)
+    blueprint = manifest["VersoBlueprint"]
+    if not COMMIT.fullmatch(commit) or blueprint["configFile"] != "lakefile.lean":
         raise SystemExit(f"{PREFIX} inconsistent template pin")
     shown = git("show", f"{commit}:lake-manifest.json", root=root)
     if shown.returncode != 0:
         raise SystemExit(f"{PREFIX} no root manifest at {commit}: {shown.stderr.strip()}")
     deps = entries(shown.stdout, "VersoBlueprint")
+    generator = git("show", f"{commit}:lakefile.lean", root=root)
+    if generator.returncode:
+        raise SystemExit(f"{PREFIX} no generator lakefile at {commit}")
+    check_requirements(generator.stdout, "VersoBlueprint", deps)
     if "VersoBlueprint" in deps or set(manifest) != set(deps) | {"VersoBlueprint"}:
         raise SystemExit(f"{PREFIX} template package set differs from generator dependencies plus VersoBlueprint")
     expected = {name: dict(entry, inherited=True) for name, entry in deps.items()}

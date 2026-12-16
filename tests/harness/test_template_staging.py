@@ -60,6 +60,8 @@ class TemplateStaging(unittest.TestCase):
         (self.dep / "library").write_text("locked")
         self.sha = commit(self.dep)
         dep = package("«test-lib»", DEP, self.sha)
+        self.require = f'require «test-lib» from git "{DEP}"@"{self.sha}"\n'
+        (self.root / "lakefile.lean").write_text("import Lake\nopen Lake DSL\n" + self.require)
         (self.root / "lake-manifest.json").write_text(json.dumps(lock("VersoBlueprint", [dep])))
         self.pin = commit(self.root)
         self.template.mkdir()
@@ -196,3 +198,59 @@ class TemplateStaging(unittest.TestCase):
             self.assertEqual(stage.main(), 0)
         self.assertEqual([c.args[0] for c in run.call_args_list[:2]],
                          [["lake", "build"], ["bash", "./scripts/ci-pages.sh"]])
+
+    def repin_fixture(self, text, **fields):
+        """Commit a generator and point the template at it without calling the pin helper."""
+        (self.root / "lakefile.lean").write_text("import Lake\nopen Lake DSL\n" + text)
+        dep = dict(self.data["packages"][1], inherited=False)
+        dep.update(fields)
+        (self.root / "lake-manifest.json").write_text(json.dumps(lock("VersoBlueprint", [dep])))
+        self.pin = commit(self.root)
+        (self.template / "lakefile.lean").write_text(f'require VersoBlueprint from git "{URL}"@"{self.pin}"\n')
+        self.data["packages"] = [package("VersoBlueprint", URL, self.pin), dict(dep, inherited=True)]
+        self.manifest.write_text(json.dumps(self.data))
+        commit(self.root)
+
+    def assert_rejected(self):
+        lakefile = self.template / "lakefile.lean"
+        before = lakefile.read_bytes(), self.manifest.read_bytes()
+        with self.assertRaises(SystemExit):
+            self.run_stage(f"test-lib={self.dep}")
+        self.assertFalse(any(self.dest.iterdir()))
+        with self.assertRaises(SystemExit):
+            move_pin(git(self.root, "rev-parse", "HEAD"), self.template, self.root)
+        self.assertEqual(before, (lakefile.read_bytes(), self.manifest.read_bytes()))
+
+    def test_unlisted_template_requirement(self):
+        lakefile = self.template / "lakefile.lean"
+        lakefile.write_text(lakefile.read_text() + f'require Other from git "{DEP}"@"{self.sha}"\n')
+        commit(self.root)
+        self.assert_rejected()
+
+    def test_generator_declared_origin(self):
+        self.repin_fixture(self.require.replace(DEP, URL))
+        self.assert_rejected()
+
+    def test_generator_requirement_shape(self):
+        for requirement, fields in [
+            ("", {}),
+            (self.require * 2, {}),
+            (self.require + 'require Other from ".."\n', {}),
+            (self.require + '  / "extra"\n', {}),
+            (self.require + 'package VersoBlueprint where\n  require Other from ".."\n', {}),
+            (self.require.replace(" from", "\n  from"), {}),
+            (self.require.replace("test-lib", "different"), {}),
+            (self.require.replace(self.sha, "v1"), {}),
+            (self.require, {"rev": "0" * 40}),
+            (self.require, {"inherited": True}),
+            ("/-\n" + self.require + "-/\n", {}),
+        ]:
+            with self.subTest(requirement=requirement, fields=fields):
+                self.dest = self.base / ("stage-" + self.pin)
+                self.repin_fixture(requirement, **fields)
+                self.assert_rejected()
+
+    def test_tagged_generator_requirement(self):
+        self.repin_fixture(self.require.replace(self.sha, "v4.36.0"), inputRev="v4.36.0")
+        self.run_stage(f"test-lib={self.dep}")
+        move_pin(git(self.root, "rev-parse", "HEAD"), self.template, self.root)
