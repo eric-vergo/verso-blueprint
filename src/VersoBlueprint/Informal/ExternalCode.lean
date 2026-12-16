@@ -557,13 +557,17 @@ private def renderDeclarationSourcePartsWith [Monad m] [MonadLiftT IO m]
   let mut parts : Array Output.Html := #[]
   for decl in externalDecls do
     let item := linkedExternalDecl getDeclHref getDeclAnchorAttrs decl
-    match ← (DeclarationSource.find? decl : IO _) with
+    let (source?, why?) ← (DeclarationSource.lookup decl : IO _)
+    match source? with
     | some src =>
       let key := (decl.provenance.moduleName?.getD .anonymous, src.index)
       unless seen.contains key do
         seen := seen.push key
         parts := parts.push (← renderDeclarationSourceCardWith renderHtml item src)
     | none =>
+      if let some why := why? then
+        let message := s!"Source unavailable for {decl.canonical} because {why}."
+        parts := parts.push (.element "p" #[] (.text message))
       -- the signature rows, with the editor link the highlighted card has in its heading
       let rows ← renderExternalDeclRowsWith (externalDeclRenderedWith renderHtml) #[item]
       parts := parts.push (.seq #[renderLeanJumpLinks #[decl], renderExternalDeclList rows])

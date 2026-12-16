@@ -2938,6 +2938,13 @@ private def emitBlueprintHtml
     withTimedBuildProgress cfg.verbose s!"loading highlighted source of {modules.size} Lean modules" <|
       Informal.DeclarationSource.prepare (← IO.currentDir) modules
         (logWarning := fun msg => IO.eprintln s!"warning: {msg}")
+    -- Check all requested sources before emission, including cached and folded cards.
+    if ← Informal.DeclarationSource.publishing then
+      for decoded in Informal.TraversalIndex.LeanCodePreviews.entries prepared.state do
+        let .ok stored := decoded
+          | throw <| IO.userError "Cannot publish an unreadable declaration record"
+        if let .externalDecl decl := stored.data.source then
+          discard <| Informal.DeclarationSource.find? decl
   let prepared ← match previewConfig? with
     | none => pure prepared
     | some previewConfig => do
@@ -3144,6 +3151,8 @@ def blueprintMain (text : Part Manual)
     if flag == Informal.Stats.replayWorkerFlag then return ← Informal.Stats.replayWorkerMain rest
   let options ← takeReplayWorker options
   let (text, model) ← Informal.Resident.apply text model
+  Informal.DeclarationSource.beginBuild model.stats.builtSources
+    (model.nodes.flatMap fun node => node.externalRefs ++ node.proofExternalRefs)
   let (replayFlag, options) := parseKernelReplayFlag options
   let model ← model.refreshStats (kernelReplay := kernelReplay || replayFlag)
   let model := withReproducibleReplay reproducibility options model
@@ -3180,6 +3189,8 @@ def blueprintMainWithPreviewData
     if flag == Informal.Stats.replayWorkerFlag then return ← Informal.Stats.replayWorkerMain rest
   let options ← takeReplayWorker options
   let (text, model) ← Informal.Resident.apply text model
+  Informal.DeclarationSource.beginBuild model.stats.builtSources
+    (model.nodes.flatMap fun node => node.externalRefs ++ node.proofExternalRefs)
   let (replayFlag, options) := parseKernelReplayFlag options
   let model ← model.refreshStats (kernelReplay := kernelReplay || replayFlag)
   let model := withReproducibleReplay reproducibility options model

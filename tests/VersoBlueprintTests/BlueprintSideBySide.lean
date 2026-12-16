@@ -143,11 +143,15 @@ private def fakeModule : SubVerso.Module.Module := {
 #eval
   show IO Bool from do
     DeclarationSource.clear
+    let omitted ← DeclarationSource.withEnabled true <| renderManualDocHtmlString manualImpls sbsDoc
     DeclarationSource.insert thisModule fakeModule
     let out ← DeclarationSource.withEnabled true <| renderManualDocHtmlString manualImpls sbsDoc
     let plain ← renderManualDocHtmlString manualImpls sbsDoc
     DeclarationSource.clear
     pure (
+      hasSubstr omitted s!"Source unavailable for {sbsTheoremName}" &&
+      hasSubstr omitted "the highlighted module is unavailable" &&
+      !hasSubstr omitted "class=\"bp_decl_source_proof\"" &&
       hasSubstr out "class=\"bp_sbs\"" &&
       hasSubstr out "data-bp-node=\"«thm:sbs»\"" &&
       hasSubstr out "data-bp-facet=\"statement\"" &&

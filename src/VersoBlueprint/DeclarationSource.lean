@@ -1,11 +1,12 @@
 /-
 Released under Apache 2.0 license as described in the file LICENSE.
-Authors: Eric Vergo, Claude (Anthropic)
+Authors: Eric Vergo, Claude (Anthropic), GPT-6.3 Astra (OpenAI)
 -/
 
 import Lean
 import SubVerso.Module
 import SubVerso.Module.Decl
+import VersoBlueprint.BuildRecord
 import VersoBlueprint.Data
 
 /-!
@@ -19,7 +20,7 @@ the facet per module, so a module is only re-highlighted when it changes.
 Generators call `prepare` once with every referenced module before rendering;
 it runs one `lake build +M:highlighted …` for all of them and loads each module
 once into a process-local store. Rendering then looks declarations up with
-`find?`, which costs microseconds.
+`find?`, which uses the index for that module.
 -/
 
 namespace Informal.DeclarationSource
@@ -28,19 +29,55 @@ open Lean
 open SubVerso.Highlighting
 open SubVerso.Module
 
-/--
-Process-local state: whether pages render declaration sources (the side-by-side
-layout), and the loaded modules (`none`: highlighting or loading failed).
--/
-structure State where
-  enabled : Bool := false
-  modules : Std.HashMap Name (Option SubVerso.Module.Module) := {}
-  /-- Modules whose source is not the one the site's data was computed from (their source changed
-  since the build): their source is neither highlighted nor shown. -/
-  excluded : NameSet := {}
+/-- A module and its lookup index. The raw JSON identifies a reusable decode across builds. -/
+structure Loaded where
+  index : DeclIndex
+  json : String
+  text : String
+  /-- A name may be absent for commands such as anonymous instances. -/
+  starts : Std.HashMap (Nat × Nat) Nat
 deriving Inhabited
 
+/-- A source request can only see modules prepared for this build. -/
+structure State where
+  enabled : Bool := false
+  modules : Std.HashMap Name Loaded := {}
+  failures : Std.HashMap Name String := {}
+  excluded : NameSet := {}
+  records : Std.HashMap Name Stats.BuiltSource := {}
+  /-- The elaborator records the name even for a command without a name token. -/
+  declarations : Std.HashMap Name (Name × DeclarationRange) := {}
+  publication : Bool := false
+  standalone : Bool := true
+  /-- Candidates for reuse, inaccessible to renderers until revalidated. -/
+  previous : Std.HashMap Name Loaded := {}
+deriving Inhabited
+
+/-- Source state for the current generator. -/
 initialize stateRef : IO.Ref State ← IO.mkRef {}
+
+/-- Start a generator request with the source records captured during elaboration. -/
+def beginBuild (records : Array Stats.BuiltSource) (decls : Array Data.ExternalRef := #[]) :
+    IO Unit := do
+  let publication ← match ← IO.getEnv "VERSO_BLUEPRINT_PUBLICATION" with
+    | none | some "0" => pure false
+    | some "1" => pure true
+    | _ => throw <| IO.userError "VERSO_BLUEPRINT_PUBLICATION must be 0 or 1"
+  let mut declarations := {}
+  for d in decls do
+    let .inWorkspace m _ := d.provenance | continue
+    let some r := d.range? | continue
+    if d.present then declarations := Std.HashMap.insert declarations d.canonical (m, r)
+  stateRef.modify fun st => {
+    declarations
+    standalone := false
+    previous := st.modules
+    records := records.foldl (fun acc r => acc.insert r.module r) {}
+    publication }
+
+/-- Whether this request must verify every declaration source before emission. -/
+def publishing : IO Bool :=
+  return (← stateRef.get).publication
 
 /-- Forget every loaded module and disable source rendering. -/
 def clear : IO Unit :=
@@ -65,9 +102,20 @@ def withEnabled {α : Type} (enabled : Bool) (act : IO α) : IO α := do
 def excludeModules (modules : Array Name) : IO Unit :=
   stateRef.modify fun st => { st with excluded := modules.foldl (·.insert ·) st.excluded }
 
-/-- Register a module directly (used by tests and by callers that load data themselves). -/
+private def indexed (mod : SubVerso.Module.Module) (json : String) : Loaded := Id.run do
+  let mut starts := {}
+  let mut text := ""
+  for h : i in [:mod.items.size] do
+    let item := mod.items[i]
+    text := text ++ item.code.toString
+    if let some p := item.start then
+      starts := Std.HashMap.insert starts (p.line, p.column) i
+  return { index := mod.declIndex, json, text, starts }
+
+/-- Register a caller-supplied module for standalone preview rendering. -/
 def insert (moduleName : Name) (mod : SubVerso.Module.Module) : IO Unit :=
-  stateRef.modify fun st => { st with modules := st.modules.insert moduleName (some mod) }
+  stateRef.modify fun st =>
+    { st with modules := st.modules.insert moduleName (indexed mod "") }
 
 /-- Whether any module has been registered. -/
 def isEmpty : IO Bool :=
@@ -91,80 +139,166 @@ def wantsSource (decl : Data.ExternalRef) : Option Name := do
     if Data.isPackageSource sourcePath then none else some moduleName
   | _ => none
 
-private def loadModule (path : System.FilePath) : IO (Except String SubVerso.Module.Module) := do
-  try
-    let text ← IO.FS.readFile path
-    match Json.parse text with
-    | .error err => pure (.error s!"invalid JSON in {path}: {err}")
-    | .ok json =>
-      match SubVerso.Module.Module.fromJson? json with
-      | .error err => pure (.error s!"could not decode {path}: {err}")
-      | .ok mod => pure (.ok mod)
-  catch err =>
-    pure (.error s!"could not read {path}: {err}")
+private def loadModule (path : System.FilePath) (prior : Option Loaded) :
+    IO (Except String Loaded) := do
+  let raw ← IO.FS.readFile path
+  if let some old := prior then
+    if old.json == raw && !raw.isEmpty then return .ok old
+  return do
+    let json ← (Json.parse raw).mapError fun _ => "the highlighted JSON is invalid"
+    let mod ← (SubVerso.Module.Module.fromJson? json).mapError fun _ =>
+      "the highlighted JSON could not be decoded"
+    if mod.items.any (·.code.hasError) then throw "the highlighted module contains errors"
+    let loaded := indexed mod raw
+    -- Each command includes the comments and whitespace before it. Its end must agree
+    -- with the accumulated text. This also catches code attached to the wrong range.
+    let map := FileMap.ofString loaded.text
+    let mut offset := 0
+    for item in mod.items do
+      let start := offset
+      offset := offset + item.code.toString.utf8ByteSize
+      if let some (first, last) := item.range then
+        if first.lt (map.toPosition ⟨start⟩) || last != map.toPosition ⟨offset⟩ then
+          throw "the highlighted command ranges do not match the text"
+      if item.defines != item.code.definedNames.toArray then
+        throw "the highlighted declaration names do not match the tokens"
+    return loaded
 
 private def lakeCommand : IO String := do
   match ← IO.getEnv "LAKE" with
   | some lake => if lake.isEmpty then pure "lake" else pure lake
   | none => pure "lake"
 
-/--
-Highlight and load the given modules of the workspace at `root`.
+private def prepareOne (root : System.FilePath) (st : State) (m : Name) :
+    IO (Except String Loaded) := do
+  let old := st.modules[m]? <|> st.previous[m]?
+  let loaded ← match ← loadModule (highlightedJsonPath root m) old with
+    | .ok loaded => pure loaded
+    | .error why => return .error why
+  if let some record := st.records[m]? then
+    let text ← IO.FS.readFile (root / record.file)
+    if (record.check (some text)).isSome then
+      return .error "the file does not match the source recorded at build time"
+    if loaded.text.crlfToLf != text.crlfToLf then
+      return .error "the highlighted text does not match the current file"
+  return .ok loaded
 
-Runs one `lake build +M:highlighted …` for the modules not loaded yet, then
-reads their JSON files in parallel. Failures are reported through `logWarning`
-and leave the affected modules without source (callers fall back to their
-signature rendering).
+/--
+Ask Lake for the requested facets on every build. A nonzero exit gives no evidence
+about any target in the batch. Discard them all and retry on the next request.
 -/
 def prepare (root : System.FilePath) (modules : Array Name)
     (logWarning : String → IO Unit) (logProgress : String → IO Unit := fun _ => pure ()) :
     IO Unit := do
-  let loaded := (← stateRef.get).modules
-  let excluded := (← stateRef.get).excluded
-  let todo := modules.foldl (init := #[]) fun acc m =>
-    if loaded.contains m || acc.contains m || excluded.contains m then acc else acc.push m
-  if todo.isEmpty then return
-  let targets := todo.map fun m => s!"+{m}:highlighted"
-  logProgress s!"highlighting {todo.size} Lean modules for declaration sources"
-  let out ← IO.Process.output {
-    cmd := ← lakeCommand
-    args := #["build"] ++ targets
-    cwd := root
-    -- SubVerso's extractor reads `.olean` files from the build directories, so
-    -- artifacts kept only in a Lake artifact cache must be restored there.
-    env := #[("LAKE_RESTORE_ARTIFACTS", some "true")]
-  }
-  if out.exitCode != 0 then
-    let tail := String.intercalate "\n" ((out.stdout ++ out.stderr).splitOn "\n" |>.reverse.take 20 |>.reverse)
-    logWarning s!"Blueprint declaration sources: `lake build` of the highlighted modules failed (exit {out.exitCode}); affected declarations fall back to their signatures.\n{tail}"
-  let tasks ← todo.mapM fun m => IO.asTask (loadModule (highlightedJsonPath root m))
-  let mut results : Array (Name × Option SubVerso.Module.Module) := #[]
-  for (m, task) in todo.zip tasks do
-    match task.get with
-    | .ok (.ok mod) => results := results.push (m, some mod)
-    | .ok (.error err) =>
-      logWarning s!"Blueprint declaration sources: {err}"
-      results := results.push (m, none)
-    | .error err =>
-      logWarning s!"Blueprint declaration sources: loading {m} failed: {err}"
-      results := results.push (m, none)
-  stateRef.modify fun st =>
-    { st with modules := results.foldl (init := st.modules) fun ms (m, mod?) => ms.insert m mod? }
-
-/-- Find the highlighted source of a declaration in the loaded modules. -/
-def find? (decl : Data.ExternalRef) : IO (Option DeclSource) := do
-  let some moduleName := wantsSource decl | return none
   let st ← stateRef.get
-  if st.excluded.contains moduleName then return none
-  let some (some mod) := st.modules[moduleName]? | return none
-  return mod.findDecl? decl.canonical (decl.range?.map (·.pos))
+  let mut seen := st.excluded
+  let mut todo := #[]
+  for m in modules do
+    unless seen.contains m do
+      seen := seen.insert m
+      todo := todo.push m
+  if todo.isEmpty then return
+  stateRef.modify fun s => { s with
+    modules := todo.foldl (·.erase ·) s.modules
+    previous := todo.foldl (·.erase ·) s.previous
+    failures := todo.foldl (·.erase ·) s.failures }
+  logProgress s!"highlighting {todo.size} Lean modules for declaration sources"
+  let failure? ← try
+    let out ← IO.Process.output {
+      cmd := ← lakeCommand
+      args := #["build"] ++ todo.map fun m => s!"+{m}:highlighted"
+      cwd := root
+      env := #[("LAKE_RESTORE_ARTIFACTS", some "true")]
+    }
+    if out.exitCode == 0 then pure none else
+      let tail := ((out.stdout ++ out.stderr).splitOn "\n").reverse.take 20 |>.reverse
+      let detail := String.intercalate "\n" tail
+      logWarning s!"Blueprint highlighting failed (exit {out.exitCode})\n{detail}"
+      pure (some "Lake could not highlight the source")
+  catch e =>
+    logWarning s!"Blueprint highlighting failed: {e}"
+    pure (some "Lake could not run the highlighter")
+  let tasks ← todo.mapM fun m => IO.asTask do
+    if let some why := failure? then return .error why
+    try prepareOne root st m catch e =>
+      logWarning s!"Blueprint declaration sources: {m}: {e}"
+      return .error "the highlighted source or the Lean file could not be read"
+  for (m, task) in todo.zip tasks do
+    match ← IO.ofExcept task.get with
+    | .ok loaded => stateRef.modify fun s => { s with modules := s.modules.insert m loaded }
+    | .error why =>
+      logWarning s!"Blueprint declaration sources: {m}: {why}"
+      stateRef.modify fun s => { s with failures := s.failures.insert m why }
 
-/-- The whole highlighted source of a loaded module: the code of its items in order. -/
+private def resolve (st : State) (m : Name) (decl : Data.ExternalRef) :
+    Except String DeclSource := do
+  if st.excluded.contains m || decl.sourceChange?.isSome then
+    throw "the source changed or could not be verified against the build"
+  let some loaded := st.modules[m]?
+    | throw (st.failures[m]?.getD "the highlighted module is unavailable")
+  let idx := loaded.index
+  let n := decl.canonical
+  if loaded.json.isEmpty then
+    unless st.standalone do
+      throw "the supplied source has no build record"
+    let some src := idx.findDecl? n (decl.range?.map (·.pos))
+      | throw "the declaration was not found"
+    return src
+  let some record := st.records[m]? | throw "the module has no source record"
+  let .inWorkspace _ path := decl.provenance | throw "the source path is missing"
+  if record.file != path then throw "the source path differs from the recorded file"
+  let some r := decl.range? | throw "the declaration has no recorded range"
+  -- For an auxiliary declaration or an anonymous instance, require the original
+  -- elaborator snapshot as well as the position. Never scan all commands on a miss.
+  let direct := idx.definingItem? n
+  if direct.isNone && st.declarations[n]? != some (m, r) then
+    throw "the highlighted command does not identify this declaration"
+  let (i, owner?) ← match idx.findDecl? n with
+    | some src => pure (src.index, src.owner?)
+    | none =>
+      let some i := loaded.starts[(r.pos.line, r.pos.column)]?
+        | throw "the declaration name is absent from the highlighted source"
+      let item := idx.module.items[i]!
+      unless item.defines.isEmpty && item.range == some (r.pos, r.endPos) do
+        throw "the highlighted command defines a different declaration"
+      pure (i, none)
+  let some item := idx.module.items[i]? | throw "the command is missing"
+  if direct.isSome && !item.defines.contains n &&
+      !item.defines.any (fun d => privateToUserName? d == some n) then
+    throw "the highlighted declaration name differs from the recorded name"
+  let some (_, last) := item.range | throw "the command has no source range"
+  unless item.contains r.pos && !last.lt r.endPos && r.pos.lt r.endPos do
+    throw "the declaration range differs from the highlighted command"
+  let some src := idx.module.declSourceAt? n i owner?
+    | throw "the declaration was not found"
+  return src
+
+/-- A workspace source or the reason it cannot be shown. Dependencies have no source card.
+In publication mode a missing workspace source fails the build. -/
+def lookup (decl : Data.ExternalRef) : IO (Option DeclSource × Option String) := do
+  let st ← stateRef.get
+  if !decl.present || (match decl.provenance with | .unknown => true | _ => false) then
+    let why := "the declaration or its module could not be identified"
+    if st.publication then throw <| IO.userError s!"Cannot publish {decl.canonical}: {why}"
+    return (none, some why)
+  let some m := wantsSource decl | return (none, none)
+  match resolve st m decl with
+  | .ok src => return (some src, none)
+  | .error why =>
+    if st.publication then
+      throw <| IO.userError s!"Cannot publish {decl.canonical} from {m}: {why}"
+    return (none, some why)
+
+/-- Find a declaration's highlighted source in the current build. -/
+def find? (decl : Data.ExternalRef) : IO (Option DeclSource) := do
+  return (← lookup decl).1
+
+/-- The whole highlighted module for comparison with a supplied source file. -/
 def moduleCode? (moduleName : Name) : IO (Option Highlighted) := do
   let st ← stateRef.get
   if st.excluded.contains moduleName then return none
-  let some (some mod) := st.modules[moduleName]? | return none
-  return some (.seq (mod.items.map (·.code)))
+  let some loaded := st.modules[moduleName]? | return none
+  return some (.seq (loaded.index.module.items.map (·.code)))
 
 /-! ## Presentation helpers -/
 

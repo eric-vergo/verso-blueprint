@@ -12,7 +12,8 @@ trap 'rm -rf "$replay_record_dir"' EXIT
 export VERSO_BLUEPRINT_KERNEL_REPLAY_RECORD="$replay_record_dir/kernel-replay-checkers.json"
 
 ./scripts/lean-low-priority lake test
-./scripts/lean-low-priority lake build vbp
+./scripts/lean-low-priority lake build vbp subverso-extract-mod
+./scripts/lean-low-priority lake env bash tests/integration/check_declaration_source.sh
 python3 tests/integration/check_source_schema.py
 python3 tests/integration/check_lean_run_external_markup.py
 python3 tests/integration/check_embedded_asset_cache.py
