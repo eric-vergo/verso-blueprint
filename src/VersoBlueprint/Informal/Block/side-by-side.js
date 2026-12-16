@@ -277,22 +277,51 @@
   // skip scroll containers by default. Leave authored tab stops alone.
   const scrollStops = new WeakSet();
 
-  function updateScrollStops(column) {
-    const boxes = ".bp_content .bp_math.display, .bp_content .katex-display:not(.bp_math.display *)";
-    column.querySelectorAll(boxes).forEach(function (box) {
-      if (box.hasAttribute("tabindex") && !scrollStops.has(box)) return;
-      if (box.clientWidth && box.scrollWidth > box.clientWidth) {
+  function onEquationBlur(event) {
+    updateScrollStop(event.currentTarget);
+  }
+
+  function updateScrollStop(box) {
+    const managed = scrollStops.has(box);
+    if (box.hasAttribute("tabindex") && !managed) return;
+    if (box.clientWidth && box.scrollWidth > box.clientWidth) {
+      if (!managed || box.tabIndex === -1) {
         box.tabIndex = 0;
         scrollStops.add(box);
-      } else if (scrollStops.delete(box)) {
+      }
+    } else if (managed) {
+      // Removing tabindex can blur the reader's current equation. Keep focus
+      // until the reader moves on, then check whether it still needs a stop.
+      if (document.activeElement === box) {
+        if (box.tabIndex !== -1) box.tabIndex = -1;
+        box.addEventListener("blur", onEquationBlur, { once: true });
+      } else {
+        scrollStops.delete(box);
         box.removeAttribute("tabindex");
       }
-    });
+    }
   }
 
   function installMathFitting() {
     const columns = document.querySelectorAll(".bp_sbs_informal");
     if (columns.length === 0) return;
+    const boxes = ".bp_content .bp_math.display, .bp_content .katex-display:not(.bp_math.display *)";
+    // The equation's content box changes with its em padding even if its
+    // column stays the same width. Share one observer and only update that
+    // equation's tab stop. Fitting KaTeX remains a column-width operation.
+    const boxObserver = window.ResizeObserver && new ResizeObserver(function (entries) {
+      entries.forEach(entry => updateScrollStop(entry.target));
+    });
+    const observed = new WeakSet();
+    function updateScrollStops(column) {
+      column.querySelectorAll(boxes).forEach(function (box) {
+        if (boxObserver && !observed.has(box)) {
+          observed.add(box);
+          boxObserver.observe(box);
+        }
+        updateScrollStop(box);
+      });
+    }
     const fitAll = function () {
       columns.forEach(fitDisplayMath);
       columns.forEach(updateScrollStops);

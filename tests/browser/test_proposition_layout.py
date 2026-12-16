@@ -164,3 +164,88 @@ def luminance(rgb):
 
     r, g, b = map(linear, rgb.removeprefix("rgb(").removesuffix(")").split(","))
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def test_source_path_style_switch(page):
+    chapter(page)
+    page.locator(".bp_kind_proof_wrapper summary").press("Enter")
+    for width, size in [(360, 16), (1440, 32)]:
+        page.set_viewport_size({"width": width, "height": 900})
+        page.evaluate("size => document.documentElement.style.fontSize = size + 'px'", size)
+        for style in ("sbs", "plain", "sbs"):
+            page.evaluate("style => document.documentElement.dataset.bpStyle = style", style)
+            assert page.evaluate("document.documentElement.scrollWidth") <= width
+            assert page.evaluate("""() => {
+                const path = document.querySelector('.bp_decl_source_path');
+                return path.getBoundingClientRect().right <= innerWidth &&
+                    path.textContent === 'Long.Name.'.repeat(22) + 'lean';
+            }""")
+
+
+def resize_text(page, size):
+    return page.evaluate("""size => {
+        document.documentElement.style.fontSize = size + 'px';
+        return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+            const box = document.querySelector('.bp_math');
+            resolve([box.scrollWidth > box.clientWidth, box.getAttribute('tabindex')]);
+        })));
+    }""", size)
+
+
+def open_equation(page, size):
+    chapter(page)
+    page.set_viewport_size({"width": 360, "height": 900})
+    page.evaluate("""size => {
+        document.documentElement.style.fontSize = size + 'px';
+        document.querySelector('.bp_math svg').setAttribute('width', '330');
+        window.loopErrors = [];
+        window.addEventListener('error', e => loopErrors.push(e.message));
+    }""", size)
+    page.locator(".bp_kind_proof_wrapper summary").press("Enter")
+    page.wait_for_function("document.querySelector('.bp_math').clientWidth > 0")
+
+
+def test_equation_text_enlargement(page):
+    open_equation(page, 16)
+    assert resize_text(page, 16) == [False, None]
+    assert resize_text(page, 32) == [True, "0"]
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.matches('.bp_math')")
+    page.keyboard.press("ArrowRight")
+    page.wait_for_function("document.activeElement.scrollLeft > 0")
+    for _ in range(3):
+        assert resize_text(page, 16) == [False, "-1"]
+        assert page.evaluate("document.activeElement.matches('.bp_math')")
+        assert resize_text(page, 32) == [True, "0"]
+    assert resize_text(page, 16) == [False, "-1"]
+    assert page.evaluate("document.activeElement.matches('.bp_math')")
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.matches('.bp_decl_source_path')")
+    assert page.evaluate("!document.querySelector('.bp_math').hasAttribute('tabindex')")
+    assert page.evaluate("loopErrors") == []
+
+
+def test_equation_text_reduction(page):
+    open_equation(page, 32)
+    assert resize_text(page, 32) == [True, "0"]
+    assert resize_text(page, 16) == [False, None]
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.matches('.bp_decl_source_path')")
+    page.evaluate("document.querySelector('.bp_math').tabIndex = -1")
+    assert resize_text(page, 32) == [True, "-1"]
+    assert resize_text(page, 16) == [False, "-1"]
+    assert page.evaluate("loopErrors") == []
+
+def test_equation_resize_stability(page):
+    open_equation(page, 32)
+    assert resize_text(page, 32) == [True, "0"]
+    page.evaluate("""() => {
+        window.changes = 0;
+        const box = document.querySelector('.bp_math');
+        const observer = new MutationObserver(records => changes += records.length);
+        observer.observe(box, {attributeFilter: ['tabindex']});
+    }""")
+    for size in (24, 28, 32, 24):
+        assert resize_text(page, size) == [True, "0"]
+    assert page.evaluate("changes") == 0
+    assert page.evaluate("loopErrors") == []

@@ -510,6 +510,24 @@ details[data-bp-animating] {
   border-top: 1px dashed var(--bp-color-border-soft);
 }
 
+/* Stacking the columns leaves the source and its metadata as flex items.
+   Let a long path break in every reader style. */
+.bp_sbs_formal .bp_decl_source > *,
+.bp_sbs_formal .bp_decl_source_meta > * {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.bp_sbs_formal .bp_decl_source_path {
+  white-space: normal;
+}
+
+.bp_sbs_formal .bp_decl_source_meta {
+  flex-wrap: wrap;
+  row-gap: .25em;
+}
+
 .bp_decl_source_meta {
   display: flex;
   justify-content: flex-end;
@@ -671,18 +689,6 @@ html:has(.bp_sbs) .tippy-box[data-theme~='lean'] .hover-info > code {
     font-size: .875rem;
   }
 
-  .bp_decl_source_meta {
-    flex-wrap: wrap;
-    row-gap: .25em;
-  }
-
-  .bp_sbs_formal .bp_decl_source > *,
-  .bp_sbs_formal .bp_decl_source_meta > * {
-    min-width: 0;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-  }
-
   .bp_sbs :is(summary, a, button, [tabindex]):focus-visible {
     outline: 3px solid var(--bp-accent);
     outline-offset: 2px;
@@ -690,7 +696,6 @@ html:has(.bp_sbs) .tippy-box[data-theme~='lean'] .hover-info > code {
   }
 
   .bp_sbs .bp_decl_source_path {
-    white-space: normal;
     text-decoration-color: currentColor;
   }
 
