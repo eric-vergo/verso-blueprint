@@ -7,7 +7,7 @@ open Lake DSL
 require verso from git "https://github.com/eric-vergo/verso"@"4bcda3e76c851d9035cf4c59f62fff3e32834695"
 require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"v4.36.0"
 -- Side-by-side nodes use the declaration index in the stable SubVerso fork.
-require subverso from git "https://github.com/eric-vergo/subverso"@"81e03c895050c0db85c1931d5b783c08bc612ae7"
+require subverso from git "https://github.com/eric-vergo/subverso"@"a8378f20849c32687244f802c72311fc550df371"
 require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.120"
 require lean_vir from git "https://github.com/ejgallego/lean-vir"@"64497b98aaa39378bc581f2f1e87c4412e2d4154"
 -- Typesets blueprint math when the site is built (`VersoBlueprint.StaticMath`).
