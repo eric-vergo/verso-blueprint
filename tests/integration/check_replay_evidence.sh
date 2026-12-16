@@ -126,8 +126,11 @@ PY
   verify
   if [[ $section == Second ]]; then
     # Keep the successful challenge artifacts and receipt, then break only an import.
+    cp "$site/replay-evidence.json" "$tmp/accepted.json"
     mv Helper.lean "$tmp/Helper.lean"
     for mode in evidence publication; do
+      cp "$tmp/accepted.json" "$site/replay-evidence.json"
+      test "$(sha "$site/replay-evidence.json")" = "$digest"
       (
         if [[ $mode == publication ]]; then
           unset VERSO_BLUEPRINT_EVIDENCE_BUILD
