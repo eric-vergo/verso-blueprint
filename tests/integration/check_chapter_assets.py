@@ -16,16 +16,34 @@ STYLES = {"tippy.css", "tippy-border.css", "verso-highlighted-code.css"}
 
 
 class Chapter(HTMLParser):
+    # With scripting enabled, markup in noscript is text.
+    CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + (
+        "noscript", "textarea", "title", "iframe"
+    )
+
     def __init__(self, root: Path, page: Path):
         super().__init__()
         self.root = root.resolve()
         self.base = page.resolve().relative_to(self.root).as_posix()
+        self.has_base = False
+        self.template_depth = 0
         self.seen: set[str] = set()
         self.order: list[tuple[bool, str]] = []
 
+    def handle_endtag(self, tag):
+        if tag == "template" and self.template_depth:
+            self.template_depth -= 1
+
     def handle_starttag(self, tag, attrs):
+        if tag == "template":
+            self.template_depth += 1
+        if self.template_depth:
+            return
         fields = dict(attrs)
         if tag == "base" and "href" in fields:
+            if self.has_base:
+                raise ValueError("Multiple base elements with href")
+            self.has_base = True
             self.base = self.local_url(fields["href"] or "")
             return
         if tag == "script":
@@ -50,11 +68,23 @@ class Chapter(HTMLParser):
             if name in self.seen:
                 raise ValueError(f"Duplicate asset: {name}")
             self.seen.add(name)
+            kind = (fields.get("type") or "").strip().lower()
             if name in SCRIPTS:
-                kind = (fields.get("type") or "").strip().lower()
+                if "nomodule" in fields:
+                    raise ValueError(f"Inactive script: {name}")
                 if "async" in fields or kind not in {"", "text/javascript", "application/javascript"}:
                     raise ValueError(f"Expected an ordered classic script: {name}")
                 self.order.append(("defer" in fields, name))
+            else:
+                # Verso emits unconditional stylesheets for highlighted code.
+                media = (fields.get("media") or "").strip().lower()
+                if (
+                    "disabled" in fields
+                    or "alternate" in fields["rel"].lower().split()
+                    or kind not in {"", "text/css"}
+                    or media not in {"", "all", "screen"}
+                ):
+                    raise ValueError(f"Expected an active screen stylesheet: {name}")
 
     def local_url(self, ref: str) -> str:
         url = urlsplit(ref)
@@ -100,6 +130,13 @@ def self_test() -> None:
         page.write_text(html, encoding="utf-8")
         check(root, page)
 
+        inert = (
+            '<template><template><base href="./"></template>' + tippy + '</template>'
+            + '<noscript><link rel="stylesheet" href="tippy.css"></noscript>'
+        )
+        page.write_text(html.replace(popper, inert + popper), encoding="utf-8")
+        check(root, page)
+
         def reject(markup: str, expected: str) -> None:
             page.write_text(markup, encoding="utf-8")
             try:
@@ -118,6 +155,16 @@ def self_test() -> None:
         reject(html.replace("tippy.css", "https://example.org/tippy.css"), "site-relative")
         reject(html.replace("../../", "../../../"), "outside the site")
         reject(html.replace(tippy, tippy + tippy), "Duplicate asset")
+        reject(html.replace("<head>", '<head><base href="./">'), "Multiple base")
+        reject(html.replace(popper, popper + '<base href="./">'), "Multiple base")
+        reject(html.replace(tippy, tippy.replace("src", "nomodule src")), "Inactive script")
+        for wrapper in ("template", "noscript"):
+            wrapped = f"<{wrapper}>{tippy}</{wrapper}>"
+            reject(html.replace(tippy, wrapped), "Missing chapter assets: tippy.umd.min.js")
+        css = 'href="tippy.css"'
+        for attr in ("disabled", 'media="print"', 'type="text/plain"'):
+            reject(html.replace(css, f"{attr} {css}"), "active screen stylesheet")
+        reject(html.replace('rel="stylesheet"', 'rel="alternate stylesheet"'), "active screen")
         (root / "tippy.css").write_bytes(b"")
         reject(html, "out-of-site asset: tippy.css")
         (root / "tippy.css").unlink()
