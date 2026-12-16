@@ -190,6 +190,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintWorkQueue,
     `VersoBlueprintTests.ExternalDeclRender,
     `VersoBlueprintTests.ResidentBuild,
+    `VersoBlueprintTests.PublicXref,
     `VersoBlueprintTests.RuntimeCache,
     `VersoBlueprintTests.SerializedExtension,
     `VersoBlueprintTests.TestBlueprintRegistryMeta,

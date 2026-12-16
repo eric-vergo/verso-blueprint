@@ -1,5 +1,6 @@
 {
   "headed": [
+    "static-web/math.css",
     "scripts/check_project_template_standalone.py",
     "scripts/check_replay_evidence.py",
     "scripts/pin_project_template.py",
