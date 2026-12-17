@@ -16,6 +16,7 @@ html:has(meta[name="verso-blueprint-sidebar"]) {
   --bp-sidebar-switch-knob: #ffffff;
   --bp-sidebar-guide: rgba(255, 255, 255, 0.26);
   --bp-sidebar-current-bg: rgba(255, 255, 255, 0.16);
+  --bp-sidebar-search-muted: #5c6470;
   --bp-sidebar-indent: 0.85rem;
   --bp-sidebar-twistie: 1.5rem;
   --verso-toc-background-color: var(--bp-sidebar-bg);
@@ -30,6 +31,7 @@ html[data-theme="dark"]:has(meta[name="verso-blueprint-sidebar"]) {
   --bp-sidebar-rule: rgba(232, 237, 243, 0.18);
   --bp-sidebar-guide: rgba(232, 237, 243, 0.2);
   --bp-sidebar-current-bg: rgba(232, 237, 243, 0.12);
+  --bp-sidebar-search-muted: #a3b1c6;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -40,6 +42,7 @@ html[data-theme="dark"]:has(meta[name="verso-blueprint-sidebar"]) {
     --bp-sidebar-rule: rgba(232, 237, 243, 0.18);
     --bp-sidebar-guide: rgba(232, 237, 243, 0.2);
     --bp-sidebar-current-bg: rgba(232, 237, 243, 0.12);
+    --bp-sidebar-search-muted: #a3b1c6;
   }
 }
 
@@ -574,6 +577,17 @@ html:has(meta[name="verso-blueprint-sidebar"]) #toc .split-toc.book tr.unnumbere
   padding-left: 0.6rem;
 }
 
+/* The secondary text of the search: its placeholder on narrow screens, and each result's domain. */
+html:has(meta[name="verso-blueprint-sidebar"]) #search-wrapper {
+  --verso-muted-color: var(--bp-sidebar-search-muted);
+}
+
+/* The line that stands in for the box while search loads, or when it is unavailable. */
+html:has(meta[name="verso-blueprint-sidebar"]) body > header > [role="status"] {
+  font-family: var(--verso-structure-font-family);
+  font-size: 0.9rem;
+}
+
 /* Page header (site title and search) at the top of the sidebar instead of a
    full-width bar, so that the content starts at the top of the window. Narrow
    screens keep Verso's bar with the menu button. */
@@ -607,7 +621,10 @@ html:has(meta[name="verso-blueprint-sidebar"]) #toc .split-toc.book tr.unnumbere
     container-type: normal;
   }
 
-  html:has(meta[name="verso-blueprint-sidebar"]) body > header .header-title {
+  /* The second selector outranks Verso's rule that keeps a search box's width free beside the
+     title: here the box is below it. */
+  html:has(meta[name="verso-blueprint-sidebar"]) body > header .header-title,
+  html:has(meta[name="verso-blueprint-sidebar"]) body > header:has(#search-wrapper) .header-title {
     margin: 0;
     max-width: none;
     color: var(--bp-sidebar-fg);
@@ -617,6 +634,7 @@ html:has(meta[name="verso-blueprint-sidebar"]) #toc .split-toc.book tr.unnumbere
   }
 
   html:has(meta[name="verso-blueprint-sidebar"]) body > header .header-title h1 {
+    width: auto;
     text-wrap: balance;
     white-space: normal;
   }
@@ -638,11 +656,21 @@ html:has(meta[name="verso-blueprint-sidebar"]) #toc .split-toc.book tr.unnumbere
   }
 
   html:has(meta[name="verso-blueprint-sidebar"]) body > header #search-wrapper .cb_edit:empty::before {
-    color: var(--bp-sidebar-fg-muted);
+    color: color-mix(in srgb, var(--bp-sidebar-fg) 88%, transparent);
   }
 
+  /* The box keeps the sidebar's colours while it is hovered or has the focus. */
+  html:has(meta[name="verso-blueprint-sidebar"]) body > header #search-wrapper .combobox .group .cb_edit:hover,
+  html:has(meta[name="verso-blueprint-sidebar"]) body > header #search-wrapper .combobox .group.focus .cb_edit {
+    background-color: var(--bp-sidebar-hover-bg);
+    outline: 2px solid var(--bp-sidebar-fg);
+  }
+
+  /* The results start at the box's left edge and may extend over the page. */
   html:has(meta[name="verso-blueprint-sidebar"]) body > header #search-wrapper ul[role="listbox"] {
-    width: max(var(--search-bar-width), 26rem);
+    left: 0;
+    right: auto;
+    width: min(max(var(--search-bar-width), 26rem), 100vw - 2rem);
   }
 
   html:has(meta[name="verso-blueprint-sidebar"]) .with-toc #toc {
@@ -666,7 +694,12 @@ html:has(meta[name="verso-blueprint-sidebar"]) #toc .split-toc.book tr.unnumbere
     font-size: 1.15rem;
   }
 
+  html:has(meta[name="verso-blueprint-sidebar"]) body > header > [role="status"] {
+    padding: 0 0.5rem;
+  }
+
   html:has(meta[name="verso-blueprint-sidebar"]) body > header .header-title h1 {
+    width: auto;
     overflow: hidden;
     text-overflow: ellipsis;
   }
