@@ -124,6 +124,7 @@
     "tests/browser/test_sidebar_keyboard.py",
     "tests/browser/test_sidebar_nested.py",
     "tests/browser/test_sidebar_runtime.py",
+    "tests/browser/test_sidebar_search.py",
     "tests/browser/test_source_provenance.py",
     "tests/browser/test_style_switcher_layout.py",
     "tests/harness/test_license.py",

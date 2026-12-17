@@ -1954,7 +1954,9 @@ the list of the document is open on every page, also on the pages below a
 chapter, where Verso itself would close it.
 
 The site title and the search box sit at the top of the sidebar instead of in a
-full-width header, so pages start at the top of the window. Page controls that
+full-width header, so pages start at the top of the window. The box takes the
+sidebar's colours, and the list of results starts at its left edge and extends
+over the page. Page controls that
 would otherwise float over the content move into the sidebar foot: the
 Blueprint style switcher, and the status-glyph legend of the side-by-side
 layout. A site without the sidebar keeps the style switcher in the foot of
