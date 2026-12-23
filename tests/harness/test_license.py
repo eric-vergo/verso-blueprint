@@ -36,6 +36,8 @@ LICENSED_PAGE_ASSETS = [
     "src/VersoBlueprint/Informal/Block/side-by-side.js",
     "src/VersoBlueprint/Motion/motion.css",
     "src/VersoBlueprint/Motion/motion.js",
+    "src/VersoBlueprint/Search/section-result.css",
+    "src/VersoBlueprint/Search/section-result.js",
     "src/VersoBlueprint/Sidebar/sidebar.css",
     "src/VersoBlueprint/Sidebar/sidebar.js",
 ]

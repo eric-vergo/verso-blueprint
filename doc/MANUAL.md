@@ -1956,7 +1956,9 @@ chapter, where Verso itself would close it.
 The site title and the search box sit at the top of the sidebar instead of in a
 full-width header, so pages start at the top of the window. The box takes the
 sidebar's colours, and the list of results starts at its left edge and extends
-over the page. Page controls that
+over the page. In every site, with or without the sidebar, a section found by
+its title is shown with the chapter (and the sections of it) that holds it, so
+sections of the same title can be told apart. Page controls that
 would otherwise float over the content move into the sidebar foot: the
 Blueprint style switcher, and the status-glyph legend of the side-by-side
 layout. A site without the sidebar keeps the style switcher in the foot of

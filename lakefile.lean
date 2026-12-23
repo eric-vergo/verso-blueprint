@@ -164,6 +164,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintPreviewSource,
     `VersoBlueprintTests.BlueprintPreviewWiring,
     `VersoBlueprintTests.BlueprintNodeView,
+    `VersoBlueprintTests.BlueprintSearch,
     `VersoBlueprintTests.BlueprintSideBySide,
     `VersoBlueprintTests.BlueprintSidebar,
     `VersoBlueprintTests.BlueprintMotion,

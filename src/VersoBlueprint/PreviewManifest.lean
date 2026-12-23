@@ -18,6 +18,7 @@ import VersoManual
 import VersoManual.HighlightedCode
 import VersoBlueprint.Cite
 import VersoBlueprint.DeclarationSource
+import VersoBlueprint.Search
 import VersoBlueprint.Sidebar
 import VersoBlueprint.Motion
 import VersoBlueprint.Informal.Block
@@ -694,8 +695,19 @@ private def fileHoversPatched (assets : HtmlAssets) : Bool :=
   assets.extraJs.toArray.all fun js =>
     !isHighlightedStartupJs js.js || js.js.contains Informal.LeanCodeLinks.loadDocsJs
 
+/-- Where Verso's license list links for Popper.js, a page that does not exist. -/
+private def popperDeadLink : String := "https://popper.js.org/docs/v2/"
+
+/-- The home of Popper.js 2, the version Verso bundles: its branch in the repository of its
+successor, Floating UI. -/
+def popperLink : String := "https://github.com/floating-ui/floating-ui/tree/v2.x"
+
+private def patchLicenseLink (info : LicenseInfo) : LicenseInfo :=
+  if info.link == some popperDeadLink then { info with link := some popperLink } else info
+
 private def patchBlueprintHtmlAssets (assets : HtmlAssets) : HtmlAssets :=
   { assets with
+    licenseInfo := Std.HashSet.ofArray (assets.licenseInfo.toArray.map patchLicenseLink)
     extraJs :=
       Std.HashSet.ofArray <|
         assets.extraJs.toArray.map patchHighlightedStartupJs
@@ -1277,7 +1289,8 @@ structure PreparedRendererState where private mk ::
 configuration so emission and post-render steps cannot receive a different pair. -/
 def PreparedRendererState.prepare (document : HtmlDocument) : PreparedRendererState :=
   PreparedRendererState.mk
-    (PreparedPreviewState.prepare (document.state.modifyHtmlAssets patchBlueprintHtmlAssets))
+    (PreparedPreviewState.prepare
+      (Informal.Search.withSectionPlaces (document.state.modifyHtmlAssets patchBlueprintHtmlAssets)))
     document.text document.config document.mode none
 
 /-- The underlying traversal state used by Verso's HTML emitters. -/

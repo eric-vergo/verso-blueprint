@@ -61,6 +61,7 @@ import VersoBlueprint.Graft
 import VersoBlueprint.ModuleInclude
 import VersoBlueprint.Resolve
 import VersoBlueprint.TraversalIndex
+import VersoBlueprint.Search
 import VersoBlueprint.Sidebar
 import VersoBlueprint.Motion
 import VersoBlueprint.StyleSwitcher

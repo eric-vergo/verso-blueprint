@@ -1,0 +1,12 @@
+/*
+ * Released under Apache 2.0 license as described in the file LICENSE.
+ * Authors: Eric Vergo, Claude Opus 5.6
+ */
+
+/* The chapter and the sections that hold a section found by the search. */
+.verso-search-results .search-result .bp_search_place {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: normal;
+  color: var(--verso-muted-color, #666);
+}
